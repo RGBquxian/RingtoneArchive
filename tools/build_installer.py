@@ -1,0 +1,235 @@
+# -*- coding: utf-8 -*-
+"""第 29 项（Inno Setup 安装包）：把 dist/RingtoneArchive/（onedir 程序目录）打成 Windows 安装向导
+dist/RingtoneArchiveSetup.exe。
+
+用法：
+  python tools/build_installer.py            # 生成 dist/RingtoneArchiveSetup.exe（并写 .sha256）
+  python tools/build_installer.py --check    # 只检查 ISCC / 输入是否齐全，不编译
+  python tools/build_installer.py --out <路径.exe>   # 指定输出路径（默认 dist/RingtoneArchiveSetup.exe）
+
+依赖：本机需安装 Inno Setup 6（ISCC.exe）。查找顺序：环境变量 INNO_SETUP_ISCC → PATH → 常见安装目录
+（%LOCALAPPDATA%\\Programs\\Inno Setup 6、C:\\Program Files (x86)\\Inno Setup 6、C:\\Program Files\\Inno Setup 6）。
+未安装时提示（winget install JRSoftware.InnoSetup 或 https://jrsoftware.org/isdl.php）。
+
+安装包内容（tools/installer.iss，UTF-8 BOM + CRLF）：
+  - 简体中文向导（tools/inno/ChineseSimplified.isl），modern 风格；按用户安装（PrivilegesRequired=lowest），
+    默认装到 %LOCALAPPDATA%\\Programs\\RingtoneArchive，不需要管理员权限。
+  - 装 dist/RingtoneArchive/ 整个目录（RingtoneArchive.exe + _internal\\）；程序只读，数据在
+    %LOCALAPPDATA%\\RingtoneArchive\\（升级/卸载不碰）。
+  - 开始菜单（系统铃声档案馆 / 卸载）、可选桌面快捷方式（默认勾选）、可选开机自启（默认不勾，写 HKCU Run
+    "RingtoneArchiveCatalog" = "<安装目录>\\RingtoneArchive.exe" --tray，与程序内 autostart on 一致）。
+  - 控制面板「应用和功能」卸载项（HKCU\\...\\Uninstall\\{AppId}_is1，Inno 自动写；显示名「系统铃声档案馆 <版本>」）。
+  - 升级前停旧进程：PrepareToInstall 读旧 InstallLocation（HKLM/HKCU 卸载项）→ 执行旧程序 `stop`
+    （停服务 + 关托盘/窗口）→ taskkill /F /T /IM RingtoneArchive.exe 兜底，再覆盖安装。
+  - 卸载：InitializeUninstall 先停程序；交互卸载询问「是否同时删除个人数据（%LOCALAPPDATA%\\RingtoneArchive）」
+    默认「否=保留」；静默卸载默认保留，/DELETEUSERDATA 或环境变量 RINGTONE_UNINSTALL_DELETE_DATA=1 才删；
+    卸载后清理指向本程序的 HKCU Run 自启项。
+  - 静默安装（测试/批量）：RingtoneArchiveSetup.exe /SILENT /DIR="D:\\Apps\\RingtoneArchive"
+    [/TASKS="desktopicon,autostart"] [/LOG="x.log"] [/NORESTART]；静默卸载：<安装目录>\\unins000.exe /SILENT
+    [/DELETEUSERDATA]。
+
+版本号读 tools/exe_entry.py 的 VERSION（通过 ISCC 预处理器 /DAppVersion=... 传入），不在脚本里手写；
+安装包时间戳由 Inno 取当前时间（Setup 文件头含编译时间），不追求字节级可复现（安装包本身带时间戳）。
+不打包 dist/.workbuddy/、dist/RingtoneArchive-v*.zip 与其它文件：只取 dist/RingtoneArchive/ 目录。
+"""
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOLS = os.path.join(HERE, "tools")
+DIST = os.path.join(HERE, "dist")
+APP_DIR = os.path.join(DIST, "RingtoneArchive")
+EXE = os.path.join(APP_DIR, "RingtoneArchive.exe")
+INTERNAL = os.path.join(APP_DIR, "_internal")
+ENTRY = os.path.join(TOOLS, "exe_entry.py")
+ISS = os.path.join(TOOLS, "installer.iss")
+LANG_FILE = os.path.join(TOOLS, "inno", "ChineseSimplified.isl")
+ICON_FILE = os.path.join(HERE, "build", "ringtone_archive.ico")
+ICON_PNG = os.path.join(HERE, "index", "icon-512.png")
+OUT_DEFAULT = os.path.join(DIST, "RingtoneArchiveSetup.exe")
+# 安装包 AppId（与 tools/installer.iss 默认值一致；改这里要同步改 iss）
+APP_ID = "D0D1D7C4-378B-4C7C-A7B4-CEEB9294242D"
+
+ISCC_CANDIDATES = [
+    r"%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe",
+    r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+    r"C:\Program Files\Inno Setup 6\ISCC.exe",
+]
+
+
+def app_version():
+    """从 tools/exe_entry.py 读 VERSION（不 import，避免副作用）。"""
+    try:
+        with open(ENTRY, "r", encoding="utf-8") as fh:
+            m = re.search(r'^VERSION\s*=\s*"([^"]+)"', fh.read(), re.M)
+        if m:
+            return m.group(1).strip()
+    except OSError:
+        pass
+    return ""
+
+
+def find_iscc():
+    """找 ISCC.exe：环境变量 INNO_SETUP_ISCC → PATH → 常见安装目录；找不到返回 ''。"""
+    env = (os.environ.get("INNO_SETUP_ISCC") or "").strip().strip('"')
+    if env and os.path.isfile(env):
+        return env
+    w = shutil.which("ISCC.exe") or shutil.which("iscc")
+    if w and os.path.isfile(w):
+        return w
+    for c in ISCC_CANDIDATES:
+        p = os.path.expandvars(c)
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            b = fh.read(1024 * 1024)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+def check_inputs(need_iscc=True):
+    """检查生成安装包需要的输入；返回缺失项列表（空 = 齐全）。"""
+    missing = []
+    if not os.path.isfile(EXE):
+        missing.append(EXE + "（先执行 python tools/build_exe.py 打包）")
+    elif not os.path.isdir(INTERNAL):
+        missing.append(INTERNAL + "（onedir 的 _internal/ 缺失，先重新打包）")
+    if not os.path.isfile(ISS):
+        missing.append(ISS)
+    if not os.path.isfile(LANG_FILE):
+        missing.append(LANG_FILE + "（简体中文语言文件）")
+    if not app_version():
+        missing.append(ENTRY + "（读不到 VERSION）")
+    if need_iscc and not find_iscc():
+        missing.append("ISCC.exe（Inno Setup 6 未安装；可 winget install JRSoftware.InnoSetup，或到 https://jrsoftware.org/isdl.php 下载）")
+    return missing
+
+
+def _dir_size(path):
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for fn in files:
+            try:
+                total += os.path.getsize(os.path.join(root, fn))
+            except OSError:
+                pass
+    return total
+
+
+def _icon_for_build():
+    """安装包图标：优先 build/ringtone_archive.ico；没有时用 Pillow 从 index/icon-512.png 现生成；都不行返回 ''（用 Inno 默认图标）。"""
+    if os.path.isfile(ICON_FILE):
+        return ICON_FILE
+    if not os.path.isfile(ICON_PNG):
+        return ""
+    try:
+        from PIL import Image
+        os.makedirs(os.path.dirname(ICON_FILE), exist_ok=True)
+        img = Image.open(ICON_PNG).convert("RGBA")
+        img.save(ICON_FILE, format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+        return ICON_FILE
+    except Exception as exc:
+        print("图标生成失败（忽略，用 Inno 默认图标）：%s" % exc)
+        return ""
+
+
+def build(out_path=None):
+    t0 = time.time()
+    missing = check_inputs(need_iscc=True)
+    if missing:
+        print("缺少生成安装包需要的依赖/输入：")
+        for m in missing:
+            print("  -", m)
+        if any("ISCC" in m for m in missing):
+            print("提示：本机可用 winget install JRSoftware.InnoSetup 安装 Inno Setup 6，")
+            print("      或下载 https://jrsoftware.org/isdl.php 安装（装到默认目录即可，脚本自动查找）。")
+        return 1
+    iscc = find_iscc()
+    version = app_version()
+    out = os.path.abspath(out_path) if out_path else OUT_DEFAULT
+    out_dir = os.path.dirname(out)
+    if out_dir and not os.path.isdir(out_dir):
+        os.makedirs(out_dir, exist_ok=True)
+    # Inno 的输出名固定取 [Setup] 的 OutputBaseFilename（RingtoneArchiveSetup.exe）写到 OutputDir；
+    # 要换输出位置时用 /O 指定目录（文件名仍为 RingtoneArchiveSetup.exe），随后移动到 out。
+    out_dir_arg = out_dir
+    icon = _icon_for_build()
+    cmd = [
+        iscc,
+        "/Q",                      # 安静输出（只打印错误与汇总）
+        "/O" + out_dir_arg,
+        "/DAppVersion=" + version,
+        "/DAppGuid=" + APP_ID,
+        "/DAppSrcDir=" + APP_DIR,
+        "/DOutputDir=" + out_dir_arg,
+        "/DLangFile=" + LANG_FILE,
+    ]
+    if icon:
+        cmd.append("/DIconFile=" + icon)
+    cmd.append(ISS)
+    print("ISCC:", " ".join('"%s"' % c if " " in c else c for c in cmd))
+    r = subprocess.run(cmd, cwd=HERE)
+    if r.returncode != 0:
+        print("ISCC 编译失败，退出码 %s" % r.returncode)
+        return r.returncode
+    produced = os.path.join(out_dir_arg, "RingtoneArchiveSetup.exe")
+    if not os.path.isfile(produced):
+        print("未找到安装包产物：%s" % produced)
+        return 1
+    if os.path.normcase(os.path.abspath(produced)) != os.path.normcase(os.path.abspath(out)):
+        try:
+            os.replace(produced, out)
+        except OSError as exc:
+            print("无法移动安装包到 %s：%s" % (out, exc))
+            return 1
+    size = os.path.getsize(out)
+    sha = sha256_file(out)
+    sha_file = out + ".sha256"
+    try:
+        with open(sha_file, "w", encoding="utf-8", newline="\r\n") as fh:
+            fh.write("%s  %s\n" % (sha, os.path.basename(out)))
+    except OSError as exc:
+        print("（提示：写入 %s 失败，忽略：%s）" % (sha_file, exc))
+    print("安装包已生成：%s" % out)
+    print("  大小：%s 字节（%.1f MB）；SHA256：%s" % ("{:,}".format(size), size / 1048576.0, sha))
+    print("  校验文件：%s" % sha_file)
+    print("  源目录：%s（%.1f MB，%d 个文件）" % (APP_DIR, _dir_size(APP_DIR) / 1048576.0, sum(len(f) for _r, _d, f in os.walk(APP_DIR))))
+    print("  版本 v%s；耗时 %.1fs" % (version, time.time() - t0))
+    print("安装：双击 %s；静默安装：RingtoneArchiveSetup.exe /SILENT /DIR=\"D:\\Apps\\RingtoneArchive\"" % os.path.basename(out))
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="生成 Windows 安装向导（Inno Setup 6；输出 dist/RingtoneArchiveSetup.exe）")
+    parser.add_argument("--check", action="store_true", help="只检查 ISCC 与输入是否齐全，不编译")
+    parser.add_argument("--out", default=None, help="输出 exe 路径（默认 dist/RingtoneArchiveSetup.exe）")
+    ns = parser.parse_args(argv)
+    if ns.check:
+        missing = check_inputs(need_iscc=True)
+        if missing:
+            print("缺少：")
+            for m in missing:
+                print("  -", m)
+            return 1
+        iscc = find_iscc()
+        print("输入齐全：ISCC = %s；%s（v%s）；_internal/ 存在；语言文件与图标可用。" % (iscc, EXE, app_version()))
+        return 0
+    return build(out_path=ns.out)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

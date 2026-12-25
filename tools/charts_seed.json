@@ -1,0 +1,675 @@
+{
+ "version": 1,
+ "note": "编辑热度依据公开资料人工设定；合集覆盖由本库自动统计；榜单不是全网播放量统计。",
+ "sources": [
+  {"title": "ringtonia · Sounds everyone knows", "url": "https://ringtonia.com/"},
+  {"title": "ringtone-mania · Default Ringtones by Phone Brand", "url": "https://www.ringtone-mania.com/blog/default-ringtone-names-by-phone-brand"},
+  {"title": "ringosapp · iPhone Default Ringtones: Reflection, Opening, Marimba", "url": "https://ringosapp.com/blog/iphone-default-ringtones-list"},
+  {"title": "MacRumors · iOS 26 Reflection remixes & Little Bird", "url": "https://www.macrumors.com/2025/08/12/iconic-iphone-ringtone-new-remix-ios-26/"},
+  {"title": "Apple 声音博物馆 · iOS 铃声（macdb.cn）", "url": "https://macdb.cn/sounds"},
+  {"title": "vivo 社区 · OriginOS 系统默认铃声", "url": "https://bbs.vivo.com.cn/newbbs/thread/36990176"},
+  {"title": "vivo 社区 · 闹钟「新世界」", "url": "https://bbs.vivo.com.cn/wap/thread/39022273"},
+  {"title": "B 站专栏 · 36 段声音，一个时代：2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"},
+  {"title": "GSMArena · Counterclockwise: Nokia Tune, iPhone Marimba and the popularity of ringtones", "url": "https://m.gsmarena.com/newscomm-25264.php"},
+  {"title": "凤凰网 · 我们的手机铃声都去哪里了", "url": "https://feng.ifeng.com/c/7rmnfGPl5wq"},
+  {"title": "百度百科 · 手机铃声", "url": "https://baike.baidu.com/item/%E6%8C%AF%E9%93%83"},
+  {"title": "百度知道 · 华为默认铃声叫什么（Huawei Tune Harmony）", "url": "https://zhidao.baidu.com/question/371357659887378532.html"},
+  {"title": "今日头条 · 不同手机闹铃（华为 Flourish / 小米 白日梦 / OPPO 放假 / vivo 新世界）", "url": "https://m.toutiao.com/w/1843414375952394/"},
+  {"title": "花粉俱乐部 · 荣耀默认铃声 Honor 是哪首歌", "url": "https://club.huawei.com/thread-10010790-1-1.html"},
+  {"title": "荣耀社区 · 华为荣耀手机的铃声（Honor = 王晓天《荣耀》）", "url": "https://club.honor.com/thread-22677281-1-1.html"},
+  {"title": "百度知道 · 华为铃声 honor 是什么歌", "url": "https://wen.baidu.com/question/923899117903984299.html"}
+ ],
+ "entries": [
+  {
+   "id": "samsung-over-the-horizon",
+   "name": "Over the Horizon",
+   "sub": "三星品牌主题曲",
+   "aliases": ["Over the Horizon", "Over_the_Horizon", "OTH", "跨越地平线"],
+   "brand": "三星",
+   "family": "Galaxy / One UI",
+   "kind": "ringtone",
+   "year": 2011,
+   "status": "2011 年随 Galaxy S2 启用，三星每年重新编曲，已延续到 Galaxy S26（2026）",
+   "tags": ["旗舰预装", "年度重编", "2011 → 2026"],
+   "editor": 94,
+   "match": {"brand": "三星", "regex": "^(?!ACH_|Media_preview).*over_?the_?horizon.*\\.ogg$"},
+   "versions": [
+    {"pkg": "p0363", "file": "S_Over_the_horizon.ogg", "label": "2011 · Galaxy S2", "year": 2011},
+    {"pkg": "p0364", "file": "S_Over_the_horizon.ogg", "label": "2012 · Galaxy S3", "year": 2012},
+    {"pkg": "p0365", "file": "Over_the_horizon.ogg", "label": "2013 · Galaxy S4", "year": 2013},
+    {"pkg": "p0366", "file": "Over_the_horizon.ogg", "label": "2014 · Galaxy S5", "year": 2014},
+    {"pkg": "p0367", "file": "Over_the_Horizon.ogg", "label": "2015 · Galaxy S6", "year": 2015},
+    {"pkg": "p0368", "file": "Over_the_Horizon.ogg", "label": "2016 · Galaxy S7", "year": 2016},
+    {"pkg": "p0369", "file": "Over_the_Horizon.ogg", "label": "2017 · Galaxy S8", "year": 2017},
+    {"pkg": "p0370", "file": "Over_the_Horizon.ogg", "label": "2018 · Galaxy S9", "year": 2018},
+    {"pkg": "p0371", "file": "Over_the_Horizon.ogg", "label": "2019 · Galaxy Fold / S10", "year": 2019},
+    {"pkg": "p0372", "file": "Over_the_Horizon.ogg", "label": "2020 · Galaxy S20", "year": 2020},
+    {"pkg": "p0373", "file": "Over_the_Horizon.ogg", "label": "2021 · Galaxy S21", "year": 2021},
+    {"pkg": "p0374", "file": "Over_the_Horizon.ogg", "label": "2022 · Galaxy S22", "year": 2022},
+    {"pkg": "p0375", "file": "Over_the_Horizon.ogg", "label": "2023 · Galaxy S23", "year": 2023},
+    {"pkg": "p0376", "file": "Over_the_Horizon_2024.ogg", "label": "2024 · Galaxy S24", "year": 2024},
+    {"pkg": "p0377", "file": "Over_the_Horizon_2025.ogg", "label": "2025 · Galaxy S25", "year": 2025},
+    {"pkg": "p0378", "file": "Over_the_Horizon_2026.ogg", "label": "2026 · Galaxy S26", "year": 2026, "primary": true}
+   ],
+   "note": "本库按年收录 16 个年度版本（p0363–p0378，每年一个整包）；p0428/p0429 另有 Music 长版，p0431 有三星品牌标识版。",
+   "evidence": [
+    {"title": "ringtonia · Sounds everyone knows", "url": "https://ringtonia.com/"},
+    {"title": "ringtone-mania · Default Ringtones by Phone Brand", "url": "https://www.ringtone-mania.com/blog/default-ringtone-names-by-phone-brand"},
+    {"title": "百度百科 · 手机铃声（Over the Horizon 每年改编）", "url": "https://baike.baidu.com/item/%E6%8C%AF%E9%93%83"}
+   ]
+  },
+  {
+   "id": "nokia-tune",
+   "name": "Nokia Tune",
+   "sub": "诺基亚经典铃声",
+   "aliases": ["Nokia Tune", "NokiaTune", "诺基亚铃声", "Gran Vals", "格兰华尔兹"],
+   "brand": "诺基亚",
+   "family": "Nokia / Symbian / Lumia",
+   "kind": "ringtone",
+   "year": 1994,
+   "status": "1994 年随 Nokia 2110 启用；旋律取自 Tárrega《Gran Vals》（1902），被视为播放次数最多的乐曲",
+   "tags": ["功能机记忆", "1994", "单音 MIDI → MP3"],
+   "editor": 98,
+   "match": {"brand": "诺基亚", "regex": "^nokia.?tune.*\\.(mid|aac|mp3|wav)$"},
+   "versions": [
+    {"pkg": "p0996", "sub": "p0996-s18", "file": "Nokia tune.mid", "label": "Nokia 6060 · 单音 MIDI"},
+    {"pkg": "p0976", "file": "Nokia tune.mp3", "label": "Nokia 2760（2007）", "year": 2007},
+    {"pkg": "p0999", "sub": "p0999-s02", "file": "Nokia tune.aac", "label": "诺基亚 N8 · Symbian（2010）", "year": 2010, "primary": true},
+    {"pkg": "p0984", "file": "Nokia Tune.mp3", "label": "Lumia 1020（2013）", "year": 2013},
+    {"pkg": "p0984", "file": "Nokia Tune Remix.mp3", "label": "Lumia 1020 · Remix（2013）", "year": 2013},
+    {"pkg": "p0975", "file": "Nokia Tune.mp3", "label": "Nokia 220 4G（2019）", "year": 2019}
+   ],
+   "note": "本库 18 个诺基亚整包收录（含 6000 系 20 款、N8、Lumia 1020、Nokia 220 4G 等），共 23 个文件：单音 MIDI、Symbian AAC、Lumia MP3、Remix 与功能机精简版。",
+   "evidence": [
+    {"title": "ringtonia · Sounds everyone knows", "url": "https://ringtonia.com/"},
+    {"title": "GSMArena · Nokia Tune & iPhone Marimba", "url": "https://m.gsmarena.com/newscomm-25264.php"},
+    {"title": "凤凰网 · 我们的手机铃声都去哪里了", "url": "https://feng.ifeng.com/c/7rmnfGPl5wq"},
+    {"title": "百度百科 · 手机铃声", "url": "https://baike.baidu.com/item/%E6%8C%AF%E9%93%83"}
+   ]
+  },
+  {
+   "id": "apple-marimba",
+   "name": "马林巴琴",
+   "sub": "Marimba",
+   "aliases": ["Marimba", "Marimbas", "马林巴", "马林巴琴"],
+   "brand": "苹果",
+   "family": "iOS",
+   "kind": "ringtone",
+   "year": 2007,
+   "status": "2007 初代 iPhone 默认来电铃声（iOS 1–6），iOS 7 起归入 Classic",
+   "tags": ["初代 iPhone 默认", "2007", "Classic"],
+   "editor": 95,
+   "match": {"brand": "苹果", "regex": "^marimba\\.(m4r|ogg|mp3)$"},
+   "versions": [
+    {"pkg": "p0905", "file": "Marimba.m4r", "label": "iOS 10（Classic）", "year": 2016, "primary": true},
+    {"pkg": "p0907", "file": "Marimba.m4r", "label": "iOS 13（Classic）", "year": 2019},
+    {"pkg": "p0908", "file": "Marimba.m4r", "label": "iOS 15（Classic）", "year": 2021},
+    {"pkg": "p0909", "file": "Marimba.m4r", "label": "iOS 16（Classic）", "year": 2022},
+    {"pkg": "p0911", "file": "Marimba.m4r", "label": "iOS 27（Classic）", "year": 2026}
+   ],
+   "note": "合集未含 iOS 1–6 原包，最早见 iOS 10 Classic（p0905）；iOS 13/15/16/27 均保留，5 个整包同文件名。注意其他品牌也有叫 Marimba 的通用铃声，已按品牌=苹果 排除。",
+   "evidence": [
+    {"title": "ringtonia · Sounds everyone knows", "url": "https://ringtonia.com/"},
+    {"title": "ringtone-mania · Default Ringtones by Phone Brand", "url": "https://www.ringtone-mania.com/blog/default-ringtone-names-by-phone-brand"},
+    {"title": "ringosapp · iPhone Default Ringtones", "url": "https://ringosapp.com/blog/iphone-default-ringtones-list"},
+    {"title": "Apple 声音博物馆 · iOS 铃声", "url": "https://macdb.cn/sounds"}
+   ]
+  },
+  {
+   "id": "apple-opening",
+   "name": "开场",
+   "sub": "Opening",
+   "aliases": ["Opening", "开场", "开场铃声"],
+   "brand": "苹果",
+   "family": "iOS",
+   "kind": "ringtone",
+   "year": 2013,
+   "status": "iOS 7（2013）起默认来电铃声，沿用至 iOS 10；现归入 Classic",
+   "tags": ["iOS 7 默认", "2013", "Classic"],
+   "editor": 90,
+   "match": {"brand": "苹果", "regex": "^opening\\.m4r$"},
+   "versions": [
+    {"pkg": "p0905", "file": "Opening.m4r", "label": "iOS 10（默认期尾段）", "year": 2016, "primary": true},
+    {"pkg": "p0907", "file": "Opening.m4r", "label": "iOS 13（Classic）", "year": 2019},
+    {"pkg": "p0908", "file": "Opening.m4r", "label": "iOS 15（Classic）", "year": 2021},
+    {"pkg": "p0909", "file": "Opening.m4r", "label": "iOS 16（Classic）", "year": 2022},
+    {"pkg": "p0911", "file": "Opening.m4r", "label": "iOS 27（Classic）", "year": 2026}
+   ],
+   "note": "5 个整包同文件名 Opening.m4r；本库最早是 iOS 10（p0905），当时仍处默认期。",
+   "evidence": [
+    {"title": "ringtone-mania · Default Ringtones by Phone Brand", "url": "https://www.ringtone-mania.com/blog/default-ringtone-names-by-phone-brand"},
+    {"title": "ringosapp · iPhone Default Ringtones", "url": "https://ringosapp.com/blog/iphone-default-ringtones-list"},
+    {"title": "Apple 声音博物馆 · iOS 铃声", "url": "https://macdb.cn/sounds"}
+   ]
+  },
+  {
+   "id": "apple-reflection",
+   "name": "倒影",
+   "sub": "Reflection",
+   "aliases": ["Reflection", "Reflection-EncoreInfinitum", "倒影", "倒影重制版"],
+   "brand": "苹果",
+   "family": "iOS",
+   "kind": "ringtone",
+   "year": 2017,
+   "status": "iPhone X（2017）起默认来电；iOS 17 重制为 Reflection-EncoreInfinitum；iOS 26 增加 6 个变奏",
+   "tags": ["iPhone X 默认", "2017", "仍在沿用"],
+   "editor": 96,
+   "match": {"brand": "苹果", "regex": "^reflection.*\\.m4r$"},
+   "versions": [
+    {"pkg": "p0907", "file": "Reflection.m4r", "label": "iOS 13 · 原版", "year": 2019},
+    {"pkg": "p0908", "file": "Reflection.m4r", "label": "iOS 15 · 原版", "year": 2021},
+    {"pkg": "p0909", "file": "Reflection.m4r", "label": "iOS 16 · 原版（默认期）", "year": 2022, "primary": true},
+    {"pkg": "p0911", "file": "Reflection.m4r", "label": "iOS 27 · 原版（Classic）", "year": 2026},
+    {"pkg": "p0911", "file": "Reflection-EncoreInfinitum.m4r", "label": "iOS 27 · EncoreInfinitum（新默认）", "year": 2026}
+   ],
+   "note": "原版默认期为 iOS 11–16，iOS 17 起重制版 EncoreInfinitum 接任默认；iOS 27 整包（p0911）同时收录两者，iOS 26 的 6 个变奏（Buoyant/Dreamer/Pond/Pop/Reflected/Surge）本库未收录。",
+   "evidence": [
+    {"title": "ringtone-mania · Default Ringtones by Phone Brand", "url": "https://www.ringtone-mania.com/blog/default-ringtone-names-by-phone-brand"},
+    {"title": "ringosapp · iPhone Default Ringtones", "url": "https://ringosapp.com/blog/iphone-default-ringtones-list"},
+    {"title": "MacRumors · iOS 26 Reflection remixes", "url": "https://www.macrumors.com/2025/08/12/iconic-iphone-ringtone-new-remix-ios-26/"},
+    {"title": "Apple 声音博物馆 · iOS 铃声", "url": "https://macdb.cn/sounds"}
+   ]
+  },
+  {
+   "id": "apple-radar",
+   "name": "雷达",
+   "sub": "Radar",
+   "aliases": ["Radar", "雷达", "雷达闹钟"],
+   "brand": "苹果",
+   "family": "iOS",
+   "kind": "alarm",
+   "year": 2007,
+   "status": "iOS 1–16 默认闹钟铃声（2007–2022），iOS 17 起由 Radial 接替",
+   "tags": ["经典闹钟", "iOS 1–16", "Classic", "抖音闹钟榜"],
+   "editor": 90,
+   "match": {"brand": "苹果", "regex": "^radar\\.m4r$"},
+   "versions": [
+    {"pkg": "p0905", "file": "Radar.m4r", "label": "iOS 10", "year": 2016, "primary": true},
+    {"pkg": "p0907", "file": "Radar.m4r", "label": "iOS 13", "year": 2019},
+    {"pkg": "p0908", "file": "Radar.m4r", "label": "iOS 15", "year": 2021},
+    {"pkg": "p0909", "file": "Radar.m4r", "label": "iOS 16", "year": 2022},
+    {"pkg": "p0911", "file": "Radar.m4r", "label": "iOS 27（Classic）", "year": 2026}
+   ],
+   "note": "5 个整包同文件名 Radar.m4r；iOS 27 包内已归入 Ringtones 列表的 Classic 区域（同时可作闹钟）。用户 2026-12-25 提供抖音闹钟排行线索：苹果雷达较火。",
+   "evidence": [
+    {"title": "Apple 声音博物馆 · iOS 铃声（Radar 默认闹钟 · iOS 1–16）", "url": "https://macdb.cn/sounds"},
+    {"title": "ringosapp · iPhone Default Ringtones（iOS 17 Radial 接替）", "url": "https://ringosapp.com/blog/iphone-default-ringtones-list"}
+   ]
+  },
+  {
+   "id": "apple-tritone",
+   "name": "三全音",
+   "sub": "Tri-Tone",
+   "aliases": ["Tri-Tone", "TriTone", "三全音"],
+   "brand": "苹果",
+   "family": "iOS",
+   "kind": "notification",
+   "year": 2007,
+   "status": "iPhone 经典短信/提示音（Text Tone），现归入 Classic",
+   "tags": ["短信提示音", "Classic"],
+   "editor": 86,
+   "match": {"brand": "苹果", "regex": "^tri-?tone\\.m4r$"},
+   "versions": [
+    {"pkg": "p0911", "file": "Tri-Tone.m4r", "label": "iOS 27（Classic）", "year": 2026, "primary": true}
+   ],
+   "note": "合集仅 iOS 27 整包（p0911）的 AlertTones/Classic 目录收录 Tri-Tone.m4r；其余 iOS 包未带提示音目录。",
+   "evidence": [
+    {"title": "ringosapp · iPhone Default Ringtones（Tri-tone 是最知名的 Text Tone）", "url": "https://ringosapp.com/blog/iphone-default-ringtones-list"},
+    {"title": "Apple 声音博物馆 · iOS 铃声", "url": "https://macdb.cn/sounds"}
+   ]
+  },
+  {
+   "id": "apple-little-bird",
+   "name": "小鸟",
+   "sub": "Little Bird",
+   "aliases": ["Little Bird", "LittleBird", "小鸟"],
+   "brand": "苹果",
+   "family": "iOS",
+   "kind": "ringtone",
+   "year": 2025,
+   "status": "iOS 26（2025）新增的独立铃声，非 Reflection 变奏",
+   "tags": ["iOS 26 新增", "2025"],
+   "editor": 72,
+   "match": {"brand": "苹果", "regex": "^little[ _-]?bird.*\\.m4r$"},
+   "versions": [
+    {"pkg": "p0911", "file": "Little Bird-EncoreRemix.m4r", "label": "iOS 27 · EncoreRemix", "year": 2026, "primary": true}
+   ],
+   "note": "本库只有 iOS 27 整包收录的 Little Bird-EncoreRemix.m4r；iOS 26 原版未收录。",
+   "evidence": [
+    {"title": "MacRumors · iOS 26 Reflection remixes & Little Bird", "url": "https://www.macrumors.com/2025/08/12/iconic-iphone-ringtone-new-remix-ios-26/"},
+    {"title": "Apple 声音博物馆 · iOS 铃声", "url": "https://macdb.cn/sounds"}
+   ]
+  },
+  {
+   "id": "vivo-new-world",
+   "name": "新世界",
+   "sub": "New world",
+   "aliases": ["New world", "New_world", "新世界"],
+   "brand": "vivo",
+   "family": "OriginOS",
+   "kind": "alarm",
+   "year": 2020,
+   "status": "OriginOS 默认闹钟铃声（响铃提醒也用）；来电默认是「新生」",
+   "tags": ["默认闹钟", "OriginOS", "早八神器", "抖音闹钟榜"],
+   "editor": 91,
+   "match": {"brand": "vivo", "regex": "^new_world\\.ogg$"},
+   "versions": [
+    {"pkg": "p0264", "file": "New_world.ogg", "label": "OriginOS 1", "year": 2020},
+    {"pkg": "p0265", "file": "New_world.ogg", "label": "OriginOS 3", "year": 2022},
+    {"pkg": "p0266", "file": "New_world.ogg", "label": "OriginOS 7", "year": 2026, "primary": true}
+   ],
+   "note": "vivo 社区：OriginOS 来电默认「新生」、闹钟默认「新世界」；本库 OriginOS 1/3/7 三个整包均收录 New_world.ogg（p0265 与 p0266 文件字节数相同）。注意三星 Galaxy S20+ 也有同名 New_World.ogg，非同一铃声，已按品牌排除。用户 2026-12-25 提供抖音闹钟排行线索：vivo 新世界最火（编辑热度因此由 88 调到 91）。",
+   "evidence": [
+    {"title": "vivo 社区 · OriginOS 系统默认铃声", "url": "https://bbs.vivo.com.cn/newbbs/thread/36990176"},
+    {"title": "vivo 社区 · 闹钟「新世界」", "url": "https://bbs.vivo.com.cn/wap/thread/39022273"},
+    {"title": "B 站专栏 · 2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"}
+   ]
+  },
+  {
+   "id": "vivo-newborn",
+   "name": "新生",
+   "sub": "Newborn",
+   "aliases": ["Newborn", "新生"],
+   "brand": "vivo",
+   "family": "OriginOS",
+   "kind": "ringtone",
+   "year": 2020,
+   "status": "OriginOS 默认来电铃声；vivo 与 iQOO 共用同一套铃声库",
+   "tags": ["默认来电", "OriginOS"],
+   "editor": 80,
+   "match": {"brand": "vivo", "regex": "^newborn\\.ogg$"},
+   "versions": [
+    {"pkg": "p0264", "file": "Newborn.ogg", "label": "OriginOS 1", "year": 2020},
+    {"pkg": "p0265", "file": "Newborn.ogg", "label": "OriginOS 3", "year": 2022},
+    {"pkg": "p0266", "file": "Newborn.ogg", "label": "OriginOS 7", "year": 2026, "primary": true}
+   ],
+   "note": "vivo 社区与 B 站 2026 鉴赏都列 vivo X iQOO 的默认来电「新生」；本库 OriginOS 1/3/7 三个整包收录。",
+   "evidence": [
+    {"title": "vivo 社区 · OriginOS 系统默认铃声", "url": "https://bbs.vivo.com.cn/newbbs/thread/36990176"},
+    {"title": "B 站专栏 · 2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"}
+   ]
+  },
+  {
+   "id": "xiaomi-mi",
+   "name": "小米之声",
+   "sub": "MI / Mi",
+   "aliases": ["MI.ogg", "Mi.ogg", "小米之声", "小米铃声"],
+   "brand": "小米",
+   "family": "MIUI / HyperOS",
+   "kind": "ringtone",
+   "year": 2012,
+   "status": "MIUI V4 起的系统铃声（MI.ogg / Mi.ogg），四音阶主旋律沿用至 Xiaomi HyperOS 4",
+   "tags": ["默认来电", "四音阶", "MIUI → HyperOS"],
+   "editor": 86,
+   "match": {"brand": "小米", "regex": "^mi\\.ogg$"},
+   "versions": [
+    {"pkg": "p0702", "file": "MI.ogg", "label": "MIUI V4", "year": 2012},
+    {"pkg": "p0703", "file": "MI.ogg", "label": "MIUI V5", "year": 2013},
+    {"pkg": "p0699", "file": "MI.ogg", "label": "MIUI 6", "year": 2014},
+    {"pkg": "p0700", "file": "MI.ogg", "label": "MIUI 8", "year": 2016},
+    {"pkg": "p0701", "file": "Mi.ogg", "label": "MIUI 9", "year": 2017},
+    {"pkg": "p0696", "file": "Mi.ogg", "label": "MIUI 10", "year": 2018},
+    {"pkg": "p0698", "file": "Mi.ogg", "label": "MIUI 13", "year": 2021},
+    {"pkg": "p0704", "file": "Mi.ogg", "label": "Xiaomi HyperOS 4", "year": 2026, "primary": true}
+   ],
+   "note": "同一套四音阶主旋律：MIUI V4/V5 单薄（144 KB 且两版同大小）→ MIUI 6/8 丰满 → MIUI 9 起与 Remix 并行 → HyperOS 4 延续。B 站鉴赏称 MI.ogg 多年主旋律不变、只换乐器演奏。",
+   "evidence": [
+    {"title": "B 站专栏 · 2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"},
+    {"title": "ringtonia · Sounds everyone knows（Most downloaded: Mi (Remix)）", "url": "https://ringtonia.com/"}
+   ]
+  },
+  {
+   "id": "xiaomi-miremix",
+   "name": "小米混音",
+   "sub": "Mi Remix",
+   "aliases": ["MiRemix", "Mi Remix", "小米混音"],
+   "brand": "小米",
+   "family": "MIUI / HyperOS",
+   "kind": "ringtone",
+   "year": 2017,
+   "status": "MIUI 9（2017）起与小米之声并行收录；四音阶被切得更碎的混音版",
+   "tags": ["混音版", "MIUI 9+"],
+   "editor": 78,
+   "match": {"brand": "小米", "regex": "^miremix\\.ogg$"},
+   "versions": [
+    {"pkg": "p0701", "file": "MiRemix.ogg", "label": "MIUI 9", "year": 2017},
+    {"pkg": "p0696", "file": "MiRemix.ogg", "label": "MIUI 10", "year": 2018},
+    {"pkg": "p0698", "file": "MiRemix.ogg", "label": "MIUI 13", "year": 2021},
+    {"pkg": "p0704", "file": "MiRemix.ogg", "label": "Xiaomi HyperOS 4", "year": 2026, "primary": true}
+   ],
+   "note": "本库 9 个小米整包收录 MiRemix.ogg（MIUI 9 → HyperOS 4）；ringtonia 的 Most downloaded 铃声显示为 Mi (Remix)。",
+   "evidence": [
+    {"title": "B 站专栏 · 2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"},
+    {"title": "ringtonia · Sounds everyone knows", "url": "https://ringtonia.com/"}
+   ]
+  },
+  {
+   "id": "huawei-tune",
+   "name": "华为之声",
+   "sub": "Huawei Tune",
+   "aliases": ["Huawei Tune", "Huawei_Tune", "华为之声", "华为铃声"],
+   "brand": "华为",
+   "family": "EMUI / HarmonyOS",
+   "kind": "ringtone",
+   "year": 2012,
+   "status": "EMUI 1.0 起的系统铃声，衍生 Clean / Living / Orchestral / Piano 等编曲版本",
+   "tags": ["默认系统铃声", "多编曲版本", "EMUI → HarmonyOS"],
+   "editor": 84,
+   "match": {"brand": "华为", "regex": "^huawei_tune.*\\.ogg$"},
+   "versions": [
+    {"pkg": "p0582", "file": "Huawei_Tune.ogg", "label": "EMUI 1.0", "year": 2012},
+    {"pkg": "p0587", "file": "Huawei_Tune_Piano.ogg", "label": "EMUI 3.0 · Piano", "year": 2014},
+    {"pkg": "p0585", "file": "Huawei_Tune_Clean.ogg", "label": "EMUI 10.1 · Clean", "year": 2020},
+    {"pkg": "p0597", "file": "Huawei_Tune_Living.ogg", "label": "HarmonyOS 5 · Living", "year": 2024},
+    {"pkg": "p0597", "file": "Huawei_Tune_Orchestral.ogg", "label": "HarmonyOS 5 · Orchestral", "year": 2024, "primary": true}
+   ],
+   "note": "本库 16 个华为整包含 Huawei_Tune* 文件（含 Clean/Living/Orchestral/Piano/Harmony 等变体）；HarmonyOS 专属的 Huawei_Tune_Harmony 另见「华为鸿蒙」条目。",
+   "evidence": [
+    {"title": "百度知道 · 华为默认铃声叫什么（Huawei Tune 系列）", "url": "https://zhidao.baidu.com/question/371357659887378532.html"},
+    {"title": "B 站专栏 · 2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"}
+   ]
+  },
+  {
+   "id": "huawei-harmony",
+   "name": "华为鸿蒙",
+   "sub": "Huawei Tune Harmony",
+   "aliases": ["Huawei_Tune_Harmony", "Huawei Tune Harmony", "华为鸿蒙"],
+   "brand": "华为",
+   "family": "HarmonyOS",
+   "kind": "ringtone",
+   "year": 2021,
+   "status": "HarmonyOS 2（2021）起随新系统预装的默认来电铃声",
+   "tags": ["HarmonyOS 默认", "2021"],
+   "editor": 82,
+   "match": {"brand": "华为", "regex": "^huawei_tune_harmony\\.ogg$"},
+   "versions": [
+    {"pkg": "p0592", "file": "Huawei_Tune_Harmony.ogg", "label": "HarmonyOS 2", "year": 2021, "primary": true},
+    {"pkg": "p0593", "file": "Huawei_Tune_Harmony.ogg", "label": "HarmonyOS 3", "year": 2022},
+    {"pkg": "p0594", "file": "Huawei_Tune_Harmony.ogg", "label": "HarmonyOS 4.0", "year": 2023},
+    {"pkg": "p0595", "file": "Huawei_Tune_Harmony.ogg", "label": "HarmonyOS 4.2", "year": 2024},
+    {"pkg": "p0596", "file": "Huawei_Tune_Harmony.ogg", "label": "HarmonyOS 4.3", "year": 2024},
+    {"pkg": "p0597", "file": "Huawei_Tune_Harmony.ogg", "label": "HarmonyOS 5.0.0.123", "year": 2024}
+   ],
+   "note": "B 站 2026 鉴赏：「华为鸿蒙是 HarmonyOS 的默认铃声」；本库 HarmonyOS 2–5 六个整包收录，文件同名但大小随版本变化。",
+   "evidence": [
+    {"title": "B 站专栏 · 2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"},
+    {"title": "百度知道 · 华为默认铃声叫什么（Huawei Tune Harmony）", "url": "https://zhidao.baidu.com/question/371357659887378532.html"}
+   ]
+  },
+  {
+   "id": "huawei-dream-it-possible",
+   "name": "梦想成真",
+   "sub": "Dream It Possible",
+   "aliases": ["Dream It Possible", "Dream_It_Possible", "梦想成真", "我的梦"],
+   "brand": "华为",
+   "family": "EMUI / HarmonyOS",
+   "kind": "ringtone",
+   "year": 2015,
+   "status": "2015 年 Mate 8 起成为华为品牌曲并进入系统铃声（英文版 Delacey / 中文版《我的梦》张靓颖）",
+   "tags": ["品牌曲进系统", "2015 Mate 8"],
+   "editor": 88,
+   "match": {"brand": "华为", "regex": "^dream_it_possible\\.ogg$"},
+   "versions": [
+    {"pkg": "p0589", "file": "Dream_It_Possible.ogg", "label": "EMUI 4", "year": 2015, "primary": true},
+    {"pkg": "p0591", "file": "Dream_It_Possible.ogg", "label": "EMUI 9", "year": 2018},
+    {"pkg": "p0592", "file": "Dream_It_Possible.ogg", "label": "HarmonyOS 2", "year": 2021},
+    {"pkg": "p0597", "file": "Dream_It_Possible.ogg", "label": "HarmonyOS 5", "year": 2024}
+   ],
+   "note": "本库 11 个华为整包 + 1 个荣耀整包含 Dream_It_Possible.ogg；最早见 EMUI 4（p0589，2015），与 B 站「2015 Mate 8 启用」一致。用户 2026-12-25 提供抖音来电铃声线索：华为 Dream It Possible 之前比较火。",
+   "evidence": [
+    {"title": "B 站专栏 · 2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"}
+   ]
+  },
+  {
+   "id": "oneplus-tune",
+   "name": "一加之声",
+   "sub": "OnePlus Tune",
+   "aliases": ["OnePlus_tune", "OnePlus Tune", "一加之声"],
+   "brand": "一加",
+   "family": "氢OS / ColorOS",
+   "kind": "ringtone",
+   "year": 2015,
+   "status": "氢OS 1.2（2015）起的默认来电铃声，延续至 ColorOS 16（2025）",
+   "tags": ["15 秒", "不将就", "2015 → 2025"],
+   "editor": 82,
+   "match": {"brand": "一加", "regex": "^oneplus_tune\\.ogg$"},
+   "versions": [
+    {"pkg": "p0352", "file": "oneplus_tune.ogg", "label": "氢OS 1.2", "year": 2015, "primary": true},
+    {"pkg": "p0357", "file": "oneplus_tune.ogg", "label": "氢OS 2.5.1", "year": 2016},
+    {"pkg": "p0332", "file": "OnePlus_tune.ogg", "label": "ColorOS 11（一加版）", "year": 2020},
+    {"pkg": "p0355", "file": "oneplus_tune.ogg", "label": "氢OS 11＆氧OS 11", "year": 2021},
+    {"pkg": "p0341", "file": "OnePlus_tune.ogg", "label": "一加13", "year": 2024}
+   ],
+   "note": "B 站 2026 鉴赏称一加之声约十五秒、收尾轻轻淡出、多年保留；本库 20 个一加整包收录 oneplus_tune.ogg，自一加 10 Pro 起还有按 122–138Hz 振动分目录的版本。",
+   "evidence": [
+    {"title": "B 站专栏 · 2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"}
+   ]
+  },
+  {
+   "id": "meizu-passion",
+   "name": "无界热爱",
+   "sub": "Passion / Infinite Passion",
+   "aliases": ["Passion", "21_Passion", "Infinite Passion", "无界热爱"],
+   "brand": "魅族",
+   "family": "Flyme",
+   "kind": "ringtone",
+   "year": 2015,
+   "status": "Flyme 4（2015）起的系统铃声；Flyme 7 / 12 以 21_Passion.ogg 沿用",
+   "tags": ["Flyme", "无界热爱"],
+   "editor": 72,
+   "match": {"brand": "魅族", "regex": "(^|_)passion\\.ogg$"},
+   "versions": [
+    {"pkg": "p1088", "file": "Passion.ogg", "label": "Flyme 4", "year": 2015, "primary": true},
+    {"pkg": "p1089", "file": "21_Passion.ogg", "label": "Flyme 7", "year": 2018},
+    {"pkg": "p1085", "file": "21_Passion.ogg", "label": "Flyme 12", "year": 2025}
+   ],
+   "note": "B 站 2026 鉴赏：「无界热爱起句开阔，尾音拖得长」；本库 Flyme 4/7/12 三个整包收录（同名文件同时放在 alarms 与 ringtones，已优先取 ringtones）。",
+   "evidence": [
+    {"title": "B 站专栏 · 2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"}
+   ]
+  },
+  {
+   "id": "meizu-technology",
+   "name": "科技",
+   "sub": "Technology",
+   "aliases": ["Technology", "05_Technology", "科技"],
+   "brand": "魅族",
+   "family": "Flyme",
+   "kind": "ringtone",
+   "year": 2015,
+   "status": "Flyme 4（2015）起的系统铃声；Flyme 7 / 12 以 05_Technology.ogg 沿用",
+   "tags": ["Flyme", "极客感"],
+   "editor": 68,
+   "match": {"brand": "魅族", "regex": "(^|_)technology\\.ogg$"},
+   "versions": [
+    {"pkg": "p1088", "file": "Technology.ogg", "label": "Flyme 4", "year": 2015, "primary": true},
+    {"pkg": "p1089", "file": "05_Technology.ogg", "label": "Flyme 7", "year": 2018},
+    {"pkg": "p1085", "file": "05_Technology.ogg", "label": "Flyme 12", "year": 2025}
+   ],
+   "note": "B 站 2026 鉴赏：「科技起句欢快起伏」；本库 Flyme 4/7/12 三个整包收录。",
+   "evidence": [
+    {"title": "B 站专栏 · 2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"}
+   ]
+  },
+  {
+   "id": "moto-hello-moto",
+   "name": "Hello Moto",
+   "sub": "摩托罗拉经典语音铃声",
+   "aliases": ["Hello Moto", "HelloMoto", "Hello_Moto", "哈喽摩托"],
+   "brand": "摩托罗拉",
+   "family": "摩托罗拉功能机 / razr",
+   "kind": "ringtone",
+   "year": 2004,
+   "status": "2004 年 RAZR 时代起成为摩托罗拉标志性语音铃声；2025 razr+ Paris Hilton Edition 仍收录重制版",
+   "tags": ["RAZR 时代", "语音铃声", "2004"],
+   "editor": 90,
+   "match": {"brand": "摩托罗拉", "regex": "^hello.?moto.*\\.(mp3|ogg)$"},
+   "versions": [
+    {"pkg": "p0784", "sub": "p0784-s22", "file": "Hello Moto.mp3", "label": "摩托罗拉 A1800"},
+    {"pkg": "p0784", "sub": "p0784-s05", "file": "hello_moto .mp3", "label": "摩托罗拉 Q9h"},
+    {"pkg": "p0784", "sub": "p0784-s03", "file": "HelloMoto.mp3", "label": "ROKR E8"},
+    {"pkg": "p0789", "file": "Hello_Moto.ogg", "label": "razr+ Paris Hilton Edition", "year": 2025, "primary": true},
+    {"pkg": "p0789", "file": "Hello_Moto_Pop.ogg", "label": "razr+ · Pop", "year": 2025},
+    {"pkg": "p0789", "file": "Hello_Moto_Trance.ogg", "label": "razr+ · Trance", "year": 2025}
+   ],
+   "note": "功能机合集 p0784 内有 5 个 HelloMoto 机型变体（A1600/A1800/Q9h/ROKR E8/SLVR L6）；2025 razr+ 特别版（p0789）提供原版 + Pop + Trance，同包另有 HelloMoto_Alert 1–7 通知音。",
+   "evidence": [
+    {"title": "ringtonia · Sounds everyone knows", "url": "https://ringtonia.com/"},
+    {"title": "ringtone-mania · Default Ringtones by Phone Brand", "url": "https://www.ringtone-mania.com/blog/default-ringtone-names-by-phone-brand"},
+    {"title": "GSMArena · 评论区提名 Hello Moto", "url": "https://m.gsmarena.com/newscomm-25264.php"}
+   ]
+  },
+  {
+   "id": "lg-life-is-good",
+   "name": "Life is Good",
+   "sub": "LG 品牌铃声",
+   "aliases": ["Life is Good", "Life_Is_Good", "美好生活"],
+   "brand": "LG",
+   "family": "LG UX",
+   "kind": "ringtone",
+   "year": null,
+   "status": "LG 智能机与功能机时代沿用多年的品牌铃声（GSMArena 讨论称维也纳童声合唱团版）",
+   "tags": ["LG 品牌铃声", "多版本变奏"],
+   "editor": 80,
+   "match": {"brand": "LG", "regex": "life.?is.?good"},
+   "versions": [
+    {"pkg": "p0068", "file": "01_Life_Is_Good.ogg", "label": "LG G Flex", "year": 2013},
+    {"pkg": "p0072", "file": "00_Life_Is_Good.ogg", "label": "LG G5", "year": 2016, "primary": true},
+    {"pkg": "p0073", "file": "01_Life_Is_Good.ogg", "label": "LG G7 ThinQ", "year": 2018},
+    {"pkg": "p0074", "file": "02_Life_Is_Good_Sapphire.ogg", "label": "LG G8X · Sapphire", "year": 2019},
+    {"pkg": "p0088", "file": "01_Life_Is_Good.ogg", "label": "LG V60 ThinQ", "year": 2020}
+   ],
+   "note": "本库 21 个 LG 整包收录同曲（含 Alarm / Noti / Piano / String Quartet / Funky / Vivid Pop 等变奏，及 00_/01_/02_ 前缀与 FLAC 母带）；Earliest 收录见 LG G Flex（2013）。",
+   "evidence": [
+    {"title": "ringtonia · Sounds everyone knows", "url": "https://ringtonia.com/"},
+    {"title": "GSMArena · 评论区提名 LG Life Is Good", "url": "https://m.gsmarena.com/newscomm-25264.php"}
+   ]
+  },
+  {
+   "id": "oppo-tune",
+   "name": "OPPO Tune",
+   "sub": "ColorOS 主题商店官方设计",
+   "aliases": ["OPPO Tune", "OPPO经典广告音乐"],
+   "brand": "OPPO＆真我",
+   "brand_label": "OPPO / 真我",
+   "family": "ColorOS",
+   "kind": "ringtone",
+   "year": null,
+   "status": "ColorOS 主题商店「官方设计」专区收录的 OPPO 品牌曲（非出厂默认铃声）",
+   "tags": ["品牌曲", "待补充热度依据"],
+   "editor": 64,
+   "match": {"brand": "OPPO＆真我", "regex": "^oppo.*tune.*\\.mp3$"},
+   "versions": [
+    {"pkg": "p0163", "file": "OPPO Tune 中西结合版.mp3", "label": "中西结合版", "primary": true},
+    {"pkg": "p0163", "file": "OPPO Tune 木吉他版.mp3", "label": "木吉他版"},
+    {"pkg": "p0163", "file": "OPPO Tune 轻电音版.mp3", "label": "轻电音版"},
+    {"pkg": "p0163", "file": "OPPO Tune 轻科技版.mp3", "label": "轻科技版"}
+   ],
+   "note": "B 站 2026 鉴赏提到 OPPO/一加/真我共用《缓和》为门面，但本库 ColorOS 整包内文件名为 ringtone_001…010.ogg，无法从文件名确认对应关系，故未收录《缓和》。OPPO 默认闹钟《放假》已用用户 2026-12-25 录音核对并单独收录（见 oppo-holiday），当前这条仅作为 OPPO 品牌曲代表。",
+   "evidence": [
+    {"title": "B 站专栏 · 2026 手机默认铃声鉴赏", "url": "https://www.bilibili.com/read/cv54333380"}
+   ]
+  },
+  {
+   "id": "huawei-flourish",
+   "name": "Flourish",
+   "sub": "华为默认闹钟铃声",
+   "aliases": ["Flourish", "Flourish.ogg"],
+   "brand": "华为",
+   "family": "HarmonyOS / EMUI",
+   "kind": "alarm",
+   "year": 2021,
+   "status": "HarmonyOS 2（2021）起的默认闹钟铃声之一；nova 系列专属包（EMUI 9—HarmonyOS 4）也有收录",
+   "tags": ["默认闹钟", "温柔", "2021", "抖音闹钟榜"],
+   "editor": 86,
+   "match": {"brand": "华为", "regex": "^flourish\\.ogg$"},
+   "versions": [
+    {"pkg": "p0622", "file": "Flourish.ogg", "label": "nova 系列专属（EMUI 9—HarmonyOS 4）", "year": null},
+    {"pkg": "p0592", "file": "Flourish.ogg", "label": "HarmonyOS 2", "year": 2021},
+    {"pkg": "p0593", "file": "Flourish.ogg", "label": "HarmonyOS 3", "year": 2022},
+    {"pkg": "p0594", "file": "Flourish.ogg", "label": "HarmonyOS 4.0", "year": 2023},
+    {"pkg": "p0595", "file": "Flourish.ogg", "label": "HarmonyOS 4.2", "year": 2024},
+    {"pkg": "p0596", "file": "Flourish.ogg", "label": "HarmonyOS 4.3", "year": 2024},
+    {"pkg": "p0597", "file": "Flourish.ogg", "label": "HarmonyOS 5.0.0.123", "year": 2024, "primary": true}
+   ],
+   "note": "本库 7 个华为整包收录 Flourish.ogg（HarmonyOS 2–5 六个整包 + nova 系列专属包）；文件大小随版本变化：HarmonyOS 2 版 885,706 B → HarmonyOS 3 / 4.0 / 4.2 版 721,343 B → 4.3 / 5 版 712,583 B，nova 专属包 789,244 B。今日头条《不同手机闹铃》称华为默认闹铃为 Flourish，与用户 2026-12-25 提供的抖音闹钟排行一致。",
+   "evidence": [
+    {"title": "今日头条 · 不同手机闹铃（华为 Flourish）", "url": "https://m.toutiao.com/w/1843414375952394/"}
+   ]
+  },
+  {
+   "id": "xiaomi-daydream",
+   "name": "白日梦",
+   "sub": "Daydream",
+   "aliases": ["Daydream", "Daydream.ogg", "白日梦"],
+   "brand": "小米",
+   "family": "MIUI / HyperOS",
+   "kind": "alarm",
+   "year": 2016,
+   "status": "MIUI 8（2016）起收录的闹钟铃声，MIUI 9 / 10 / 12 / 13 与 HyperOS 4 沿用；网络讨论称其为小米默认闹钟",
+   "tags": ["默认闹钟", "舒缓", "MIUI → HyperOS", "抖音闹钟榜"],
+   "editor": 84,
+   "match": {"brand": "小米", "regex": "^daydream\\.ogg$"},
+   "versions": [
+    {"pkg": "p0700", "file": "Daydream.ogg", "label": "MIUI 8", "year": 2016},
+    {"pkg": "p0701", "file": "Daydream.ogg", "label": "MIUI 9", "year": 2017},
+    {"pkg": "p0695", "file": "Daydream.ogg", "label": "MIUI 10 8.6.28 开发版", "year": 2018},
+    {"pkg": "p0696", "file": "Daydream.ogg", "label": "MIUI 10", "year": 2018},
+    {"pkg": "p0697", "file": "Daydream.ogg", "label": "MIUI 12", "year": 2020},
+    {"pkg": "p0698", "file": "Daydream.ogg", "label": "MIUI 13", "year": 2021},
+    {"pkg": "p0704", "file": "Daydream.ogg", "label": "Xiaomi HyperOS 4", "year": 2026, "primary": true}
+   ],
+   "note": "本库 7 个小米整包收录 Daydream.ogg：MIUI 8 / 9 版 1,280,561 B → MIUI 10 1,361,555 B（开发版 1,320,320 B）→ MIUI 12 / 13 / HyperOS 4 1,363,672 B（MIUI 12 起同一版本）。今日头条《不同手机闹铃》称小米默认闹铃为白日梦，与用户 2026-12-25 提供的抖音闹钟排行一致。",
+   "evidence": [
+    {"title": "今日头条 · 不同手机闹铃（小米 白日梦）", "url": "https://m.toutiao.com/w/1843414375952394/"}
+   ]
+  },
+  {
+   "id": "honor-honor",
+   "name": "荣耀",
+   "sub": "Honor（王晓天《荣耀》）",
+   "aliases": ["Honor", "Honor.ogg", "荣耀", "荣耀主题曲", "黑夜给了我黑色的眼睛"],
+   "brand": "荣耀",
+   "family": "EMUI / 荣耀主题曲",
+   "kind": "ringtone",
+   "year": 2014,
+   "status": "2014 年荣耀 6（EMUI 2.3）起的默认来电铃声，王晓天演唱的荣耀品牌主题曲；歌词「黑夜给了我黑色眼睛，我却用它寻找光明」",
+   "tags": ["老荣耀", "品牌主题曲", "2014", "歌词梗", "抖音来电榜"],
+   "editor": 89,
+   "match": {"brand": "荣耀", "regex": "^honor(_tune)?\\.ogg$", "dir": "ringtones"},
+   "versions": [
+    {"pkg": "p0936", "file": "Honor.ogg", "label": "荣耀 6 · EMUI 2.3", "year": 2014, "primary": true},
+    {"pkg": "p0937", "file": "Honor.ogg", "label": "荣耀 6X · EMUI", "year": 2016},
+    {"pkg": "p0949", "file": "Honor_Tune.ogg", "label": "荣耀 4A 专属", "year": 2016}
+   ],
+   "note": "花粉俱乐部与荣耀社区确认：荣耀默认铃声 Honor 即王晓天演唱的《荣耀》（高晓松词、钱雷曲），歌词「黑夜给了我黑色眼睛，我却用它去寻找光明」。本库 p0936（荣耀6）/ p0937（荣耀6X）的 Honor.ogg 均为 1,539,066 B；p0936 同包还有 HonorAlarms.ogg / HonorNotifications.ogg（同大小，归在 alarm / notification 目录）；p0949 荣耀4A 专属为 Honor_Tune.ogg（844,765 B）。注意 p0943 / p0944 也有名为 Honor.ogg 的文件（129,961 B，通话管理），不是同一条铃声，已用 match.dir=ringtones 排除；p0946 荣耀品牌标识另收完整主题曲 Honor（王晓天）.mp3（11,290,456 B）与 Honor（余枫）.mp3（9,926,363 B）。用户 2026-12-25 提供抖音来电铃声线索：老荣耀的 Honor 比较火。",
+   "evidence": [
+    {"title": "花粉俱乐部 · 荣耀默认铃声 Honor 是哪首歌", "url": "https://club.huawei.com/thread-10010790-1-1.html"},
+    {"title": "荣耀社区 · 华为荣耀手机的铃声（Honor = 王晓天《荣耀》）", "url": "https://club.honor.com/thread-22677281-1-1.html"},
+    {"title": "百度知道 · 华为铃声 honor 是什么歌", "url": "https://wen.baidu.com/question/923899117903984299.html"}
+   ]
+  },
+  {
+   "id": "oppo-holiday",
+   "name": "放假",
+   "sub": "Holiday",
+   "aliases": ["Holiday", "Holiday.ogg", "放假", "OPPO 放假"],
+   "brand": "OPPO＆真我",
+   "brand_label": "OPPO / 真我",
+   "family": "ColorOS / ColorOS Watch",
+   "kind": "alarm",
+   "year": 2023,
+   "status": "ColorOS 默认闹钟铃声（抖音闹钟排行提到「放假」较火）；本库仅 ColorOS Watch 6（一加版）整包收录 alarms/Holiday.ogg（4.95 秒版）",
+   "tags": ["默认闹钟", "ColorOS", "抖音闹钟榜", "录音核对"],
+   "editor": 88,
+   "match": {"brand": "OPPO＆真我", "brands": ["OPPO＆真我", "一加"], "regex": "^holiday\\.ogg$", "dir": "alarms"},
+   "versions": [
+    {"pkg": "p0337", "dir": "alarms", "file": "Holiday.ogg", "label": "ColorOS Watch 6（一加版）· 4.95 秒", "year": 2023, "primary": true}
+   ],
+   "note": "用户 2026-12-25 15:43 的 23.9 秒录音核对：录音 4.41–9.36 秒与 p0337（一加 · ColorOS Watch 6（一加版））alarms/Holiday.ogg（4.95 秒，91,477 B）逐样本归一化互相关 -0.87（录音左右声道反相，单声道混合后极性相反），录音 0–3.3 秒也命中同文件 0.64 秒起片段（-0.82）；此前手机包里的 3 个候选 Rise.ogg / 9_Alarm.ogg / Dynamic_Weather.ogg 均不匹配（|NCC|≤0.22）。本库 OPPO 手机包 alarms 中没有 Holiday.ogg，仅这枚手表整包收录（同包 ringtones/ 还有一份同大小文件）；录音 10.7–20.6 秒一段在本库 OPPO + 一加 1,383 个闹钟类文件中没有强匹配（最高 0.43，疑误配），未归入本条。",
+   "evidence": [
+    {"title": "今日头条 · 不同手机闹铃（OPPO 默认闹铃 放假）", "url": "https://m.toutiao.com/w/1843414375952394/"}
+   ]
+  }
+ ]
+}

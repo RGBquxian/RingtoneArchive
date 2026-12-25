@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>移动端预览 · 390×844</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #0f172a; color: #cbd5e1; font: 13px/1.5 system-ui, "Microsoft YaHei", sans-serif; }
+  .stage { display: flex; flex-wrap: wrap; gap: 24px; padding: 20px; align-items: flex-start; }
+  .phone { flex: 0 0 auto; }
+  .phone h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .08em; color: #94a3b8; text-transform: uppercase; }
+  .frame { width: 390px; height: 780px; border-radius: 38px; padding: 10px; background: #020617; box-shadow: 0 30px 80px -20px rgba(0,0,0,.8), inset 0 0 0 1px rgba(255,255,255,.08); }
+  .frame iframe { width: 370px; height: 760px; border: 0; border-radius: 28px; background: #eef4fb; display: block; }
+  .note { max-width: 360px; color: #94a3b8; font-size: 12px; line-height: 1.8; }
+  .note b { color: #e2e8f0; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="phone">
+    <h2>手机视口 370×824 · catalog.html</h2>
+    <div class="frame"><iframe id="phone" src="../index/catalog.html"></iframe></div>
+  </div>
+  <div class="note">
+    <p><b>用途：</b>在桌面浏览器里以手机宽度真实加载目录页，让页面自身的 <code>@media (max-width:720px)</code> 生效，用于回归液态玻璃底栏。</p>
+    <p><b>验证点：</b>底栏半透明模糊、镜面高光、选中滑块位移与拉伸回弹、按压态、深色主题。</p>
+  </div>
+  <pre id="probe" style="flex:1 1 420px;min-width:380px;margin:0;padding:16px;border-radius:16px;background:#111827;color:#a7f3d0;font:12px/1.7 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all;min-height:220px"></pre>
+</div>
+<script>
+  var probe = document.getElementById("probe");
+  var frame = document.getElementById("phone");
+  function readProbe() {
+    try {
+      var d = frame.contentDocument;
+      if (!d) return;
+      var nav = d.querySelector(".mobile-bottom-nav");
+      var liquid = d.querySelector(".mobile-nav-liquid");
+      if (!nav || !liquid) { probe.textContent = "底栏尚未渲染"; return; }
+      var cs = getComputedStyle(nav), ls = getComputedStyle(liquid);
+      var active = nav.querySelector('.on, [aria-current="page"]');
+      var lines = [
+        "viewport : " + frame.contentWindow.innerWidth + "x" + frame.contentWindow.innerHeight,
+        "nav display: " + cs.display + " | position: " + cs.position,
+        "backdrop : " + (cs.backdropFilter || cs.webkitBackdropFilter || "(none)"),
+        "lg-on    : " + nav.classList.contains("lg-on") + " | flow=" + !!nav.querySelector(".lg-flow") + " | jelly=" + liquid.classList.contains("lg-jelly"),
+        "::before : " + ((function(){ try { return getComputedStyle(nav, "::before").backdropFilter || getComputedStyle(nav, "::before").webkitBackdropFilter; } catch(e){ return "err"; } })()) ,
+        "filter   : " + (function(){ var m = d.getElementById("lg-fx-map"); return m ? ("map " + ((m.getAttribute("href") || "").length) + " chars, scale=" + (d.getElementById("lg-fx-disp") || {}).getAttribute("scale")) : "(no map)"; })(),
+        "radius   : " + cs.borderRadius,
+        "liquid x : " + nav.style.getPropertyValue("--liquid-x"),
+        "liquid w : " + nav.style.getPropertyValue("--liquid-w"),
+        "stretch  : " + nav.style.getPropertyValue("--liquid-stretch") + " dir " + nav.style.getPropertyValue("--liquid-dir"),
+        "light    : " + nav.style.getPropertyValue("--nav-light-x") + " / " + nav.style.getPropertyValue("--nav-light-y"),
+        "active   : " + (active ? active.textContent.trim().slice(0, 24) : "(none)"),
+        "theme    : " + (d.body.classList.contains("dark-theme") ? "dark" : "light"),
+        "anim     : " + (function () {
+          try {
+            var list = liquid.getAnimations().map(function (a) { return a.animationName || a.transitionProperty || a.constructor.name; });
+            return (list.length ? list.join(",") : "(idle)") + " | morphing=" + nav.classList.contains("is-morphing") + " pressing=" + nav.classList.contains("is-pressing");
+          } catch (e) { return "err " + e.message; }
+        })(),
+        "overflow : doc " + d.documentElement.scrollWidth + " vs " + d.documentElement.clientWidth,
+        "wide el  : " + (function () {
+          var out = [];
+          Array.prototype.forEach.call(d.body.querySelectorAll("*"), function (el) {
+            var r = el.getBoundingClientRect();
+            if (r.width > 0 && r.right > frame.contentWindow.innerWidth + 1 && !el.closest(".mobile-bottom-nav")) {
+              out.push((el.id ? "#" + el.id : el.className && typeof el.className === "string" ? "." + el.className.split(" ")[0] : el.tagName) + " right=" + Math.round(r.right));
+            }
+          });
+          return out.slice(0, 6).join(" | ") || "(none)";
+        })()
+      ];
+      probe.textContent = lines.join("\n");
+    } catch (e) {
+      probe.textContent = "probe error: " + e.message;
+    }
+  }
+  frame.addEventListener("load", function () { setInterval(readProbe, 250); });
+  setInterval(readProbe, 250);
+</script>
+</body>
+</html>

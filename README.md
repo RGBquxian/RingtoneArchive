@@ -5,6 +5,8 @@
 > **非官方声明**：本项目是个人 / 社区的非官方整理工具，与任何手机品牌方均无隶属、合作或授权关系；仓库不含铃声音频、品牌官方 Logo / 宣传图 / 产品图（封面为原创声波模板 + 文字），品牌与系统名称仅作分类识别之用。详见根目录 [`NOTICE.md`](NOTICE.md)。
 >
 > **致谢**：合集整理与更新 —— 酷安 @________（原帖链接：________）〔署名与链接待与整理者确认后补全〕；工具开发与维护 —— GitHub [@RGBquxian](https://github.com/RGBquxian)。
+>
+> **仓库内容**：公开 `tools/`（Python 工具与脚本）、`templates/`（前端模板）、`README.md` / `NOTICE.md` / `CHANGELOG.md` / `LICENSE`（MIT）；`index/`（生成的目录页与数据）、`dist/`（绿色版 / 安装包）与 `.workbuddy/`（本地开发记录）不入库，可运行产物见 [Releases](https://github.com/RGBquxian/RingtoneArchive/releases)。
 纯静态前端（单文件 `index/catalog.html` + 数据 `index/catalog_data.js`），配合一个 Python 标准库写的本地服务按需从 zip 解压音频试听；不依赖任何 CDN 或第三方包。老式手机铃声（MIDI / iMelody / MXMF / SMAF MMF）由内置合成器转为 WAV；amr / wma / aiff / ape / qcp 等由可选的 ffmpeg 管道转码为 MP3（未安装 ffmpeg 时自动回退，其余格式仍可试听；**第 30 项起打包版不再自带 ffmpeg**，需要时把 `ffmpeg.exe` 放到可选组件目录即可，见下文「第 30 项：ffmpeg 移出主包（可选组件）」）。
 
 ![桌面端界面示意](docs/desk_v2.png)
@@ -182,7 +184,7 @@ dist\RingtoneArchiveSetup.exe /SILENT /NORESTART /DIR="D:\Apps\RingtoneArchive" 
 - **`GET /__update[?force=1]` 返回**：`{ ok, current, latest, has_update, tag, name, url, published_at, notes, repo, checked_at, cached, stale?, error? }`。
 - **命令行**：`python tools/catalog_update.py check [--force] [--json]`（默认无缓存查询）、`status`（当前版本/仓库/缓存路径）、`cache`（查看缓存 JSON）。
 - **实测（2026-12-25）**：`.workbuddy/_p31/test_update.py` **16/16 PASS**（本地 mock GitHub Releases：有新版本 / 同版本 / 旧版本 / prerelease / HTTP 404 / 连接失败 / 禁用开关 / TTL 内命中缓存不重复请求 / 子进程 `serve_catalog.py` 的 `/__update` 与 `?force=1`）；`node --check templates/catalog.js` 过；`build_catalog.py` 1,103 包 / 130,107 音频 / `catalog.html` 626,868 B；`validate_catalog.py` `errors: []`。
-- **发布决定（2026-12-25）**：先不发布，等全部功能收尾后统一重打包并一起发布（v1.0.0）。**发布侧待办**：GitHub 仓库与 Release 尚未创建——本机 PATH 无 `gh`，借用其他工作区的 `gh.exe` 显示登录已失效（keyring token invalid + TLS 证书校验失败），`Web Deploy GitHub Pages` 与 `gh release create` 未能执行。恢复 `gh auth login` 后：建仓库 `RGBquxian/RingtoneArchive` → 打 tag `v1.0.0` 并上传 `dist/RingtoneArchive-v1.0.0-win64.zip`、`dist/RingtoneArchiveSetup.exe` 及 `.sha256`（`gh release create v1.0.0 ...`）→ 如 `REPO_DEFAULT` 与建的仓库不一致改这一处即可。**注意**：`dist/` 里的 exe / zip / 安装包仍是第 30 项快照（不含第 35、31 项前端与第 32 项合并后的索引），发布前需重跑 `build_exe.py` / `build_release_zip.py` / `build_installer.py` 并跑 `tools/smoke_exe.py`。
+- **发布（2026-12-25 16:13 完成）**：仓库 [`RGBquxian/RingtoneArchive`](https://github.com/RGBquxian/RingtoneArchive) 与 Release [`v1.0.0`](https://github.com/RGBquxian/RingtoneArchive/releases/tag/v1.0.0) 已创建；附件 `RingtoneArchive-v1.0.0-win64.zip`（34,127,991 B / `30327607…2a7af`）、`RingtoneArchiveSetup.exe`（23,710,583 B / `cdb66511…36c2e0`）与两个 `.sha256` 已上传，GitHub 返回的 SHA256 摘要与本地一致；仓库含 `README.md`、`NOTICE.md`、`CHANGELOG.md`、`docs/desk_v2.png`（**源码 `tools/` 与 `templates/` 已公开**，另加 `LICENSE`（MIT）与 `.gitignore`；`index/`、`dist/`、`.workbuddy/` 不入库；README 顶部致谢处留有酷安整理者署名空位，确认后补）。发布方式：GitHub 设备码登录（GitHub CLI 应用，`repo` scope）拿临时令牌 → Python REST API 建仓库 / Contents API 提交文件 / `POST /releases` 建 tag `v1.0.0` → `uploads.github.com` 上传附件 → 临时令牌文件已删除。**实测**：`python tools/catalog_update.py check --force --json` 对真实 Release 返回 `ok:true / latest:1.0.0 / has_update:false / tag:v1.0.0`（与当前版本一致，不提示更新）；本机 Windows 根证书库缺 `Sectigo Public Server Authentication Root E46`，不补时 Python 校验 GitHub 证书失败 → 检查静默 `ok:false`（其他机器一般自带该根证书；当前无新版，不影响使用）。
 
 ---
 

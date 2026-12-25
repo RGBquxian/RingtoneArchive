@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2563eb">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="铃声档案馆">
+<meta name="application-name" content="铃声档案馆">
+<meta name="description" content="本地系统铃声合集目录、文件浏览与试听工具">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
+<title>系统铃声合集 · 目录浏览</title>
+<script src="catalog_data.js"></script>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<div id="now-playing" class="now-playing" hidden aria-live="polite"></div>
+<div id="player-controls" class="player-controls" hidden aria-label="播放控制"><button id="player-prev" class="ghost small" type="button" title="上一首">上一首</button><button id="player-toggle" class="primary-action small" type="button" title="播放或暂停">播放</button><button id="player-next" class="ghost small" type="button" title="下一首">下一首</button><button id="player-queue" class="ghost small queue-open" type="button" title="打开播放队列">队列</button><span id="player-time" class="player-time">00:00 / 00:00</span><input id="player-progress" class="player-progress" type="range" min="0" max="100" value="0" step="0.1" aria-label="播放进度"><button id="player-mute" class="ghost small" type="button" title="静音">音量</button><input id="player-volume" class="player-volume" type="range" min="0" max="1" value="1" step="0.05" aria-label="音量"></div>
+<div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+<div id="queue-mask" class="queue-mask" hidden></div><aside id="queue-drawer" class="queue-drawer" aria-hidden="true"><div class="queue-drawer-head"><div><span class="panel-kicker">PLAYBACK QUEUE</span><h3>播放队列</h3></div><button id="queue-drawer-close" class="drawer-close" type="button" aria-label="关闭播放队列">×</button></div><div id="queue-drawer-body" class="queue-drawer-body"></div></aside>
+<div id="pwa-update" class="pwa-update" role="status" aria-live="polite" hidden><span id="pwa-update-text" title="点击「立即更新」后页面会自动刷新并启用新版本">档案馆有新版本可用，刷新后生效</span><button id="pwa-update-btn" class="primary-action small" type="button">立即更新</button><button id="pwa-update-close" class="ghost small" type="button">稍后</button></div>
+<div id="app-update" class="app-update" role="status" aria-live="polite" hidden><span id="app-update-text"></span><a id="app-update-link" class="primary-action small" href="#" target="_blank" rel="noopener noreferrer">前往下载</a><button id="app-update-close" class="ghost small" type="button" aria-label="关闭更新提示">稍后</button></div>
+<div id="pwa-guide-mask" class="pwa-guide-mask" hidden></div>
+<aside id="pwa-guide" class="pwa-guide" role="dialog" aria-modal="true" aria-labelledby="pwa-guide-title" hidden>
+  <div class="pwa-guide-head"><div><span class="panel-kicker">INSTALL APP</span><h3 id="pwa-guide-title">把档案馆装到桌面</h3></div><button id="pwa-guide-close" class="ghost small" type="button" aria-label="关闭安装指引">×</button></div>
+  <div id="pwa-guide-body" class="pwa-guide-body"></div>
+</aside>
+<div id="help-mask" class="pwa-guide-mask" hidden></div>
+<aside id="help-panel" class="pwa-guide help-panel" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+  <div class="pwa-guide-head"><div><span class="panel-kicker">KEYBOARD &amp; HELP</span><h3 id="help-title">快捷键与帮助</h3></div><button id="help-close" class="ghost small" type="button" aria-label="关闭快捷键与帮助">×</button></div>
+  <div id="help-body" class="help-body"></div>
+</aside>
+<div id="service-mask" class="pwa-guide-mask" hidden></div>
+<aside id="service-panel" class="pwa-guide service-panel" role="dialog" aria-modal="true" aria-labelledby="service-title" hidden>
+  <div class="pwa-guide-head"><div><span class="panel-kicker">LOCAL SERVICE</span><h3 id="service-title">本地服务状态</h3></div><button id="service-close" class="ghost small" type="button" aria-label="关闭服务状态面板">×</button></div>
+  <div id="service-body" class="service-body"></div>
+</aside>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">SR</div>
+    <div class="brand-copy">
+      <div class="brand-kicker">LOCAL SOUND LIBRARY</div>
+      <h1 id="page-title">系统铃声合集 · 目录</h1>
+      <span class="sub" id="page-sub">—</span>
+    </div>
+  </div>
+  <div class="search-wrap">
+    <span class="search-icon" aria-hidden="true">⌕</span>
+    <input id="q" type="search" placeholder="搜索包名、品牌、系统或路径" autocomplete="off" aria-label="搜索" aria-controls="search-suggestions" aria-expanded="false">
+    <div id="search-suggestions" class="search-suggestions" role="listbox" hidden></div>
+    <kbd>/</kbd>
+    <button id="q-submit" class="primary-action" type="button" title="执行搜索">搜索</button>
+    <button id="q-clear" class="ghost" title="清空">清空</button>
+  </div>
+  <div class="top-actions">
+    <button id="local-status" class="local-status" type="button" title="本地服务连接状态" aria-haspopup="dialog" aria-controls="service-panel"><i></i><span id="local-status-text">本地目录</span></button>
+    <button id="pwa-install" class="ghost small pwa-install" type="button" hidden title="把档案馆安装到桌面或主屏幕">⤓ 安装应用</button>
+    <button id="theme-toggle" class="ghost icon-action" type="button" aria-label="切换深浅主题" title="切换深浅主题">◐</button>
+    <button id="help-open" class="ghost icon-action help-open" type="button" aria-label="快捷键与帮助" title="快捷键与帮助（按 ? 打开）" aria-haspopup="dialog" aria-controls="help-panel">?</button>
+  </div>
+</header>
+
+<main class="layout">
+  <aside id="filter-sidebar" class="sidebar" aria-label="档案馆导航与筛选">
+    <section class="side-block side-nav-block">
+      <div class="side-kicker">SYSTEM RINGTONE ARCHIVE</div>
+      <h2 class="side-title">档案馆导航</h2>
+      <nav class="archive-nav" aria-label="档案馆导航">
+        <button type="button" class="archive-nav-item on" data-nav-action="all"><span class="nav-icon">▦</span><span>全部铃声</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="favorites"><span class="nav-icon">★</span><span>收藏铃声</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="playlist"><span class="nav-icon">≡</span><span>播放队列</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="files"><span class="nav-icon">⌁</span><span>文件浏览</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="overlap"><span class="nav-icon">◇</span><span>重复与重叠</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="stats"><span class="nav-icon">▤</span><span>统计看板</span></button>
+<button type="button" class="archive-nav-item" data-nav-action="random"><span class="nav-icon">🎲</span><span>随机发现</span></button>
+<button type="button" class="archive-nav-item" data-nav-action="charts"><span class="nav-icon">♪</span><span>热门榜单</span></button>
+<button type="button" class="archive-nav-item" data-nav-action="quality"><span class="nav-icon">✓</span><span>质量标记</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="intake"><span class="nav-icon">⇪</span><span>新包入库</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="backup"><span class="nav-icon">⛨</span><span>备份与恢复</span></button>
+      </nav>
+    </section>
+    <section class="side-block">
+      <h2>浏览视图</h2>
+      <div id="view-tabs" class="chips" role="tablist">
+        <button class="chip on" data-view="all" role="tab">全部条目</button>
+        <button class="chip" data-view="pkg" role="tab">仅整包</button>
+        <button class="chip" data-view="sub" role="tab">仅子包</button>
+        <button class="chip" data-view="review" role="tab">整理工作台</button>
+      </div>
+    </section>
+
+    <section class="side-block">
+      <h2>年份来源</h2>
+      <div id="filter-src" class="chips"></div>
+      <h2>置信度</h2>
+      <div id="filter-conf" class="chips"></div>
+      <h2>粒度</h2>
+      <div id="filter-gran" class="chips"></div>
+      <h2>系统家族</h2>
+      <select id="filter-family" class="sel"><option value="">全部</option></select>
+      <h2>铃声类型</h2>
+      <div id="filter-kind" class="chips"></div>
+      <h2>年份</h2>
+      <div class="year-row">
+        <input id="y-from" type="number" inputmode="numeric" min="1990" max="2030" placeholder="起"><span>—</span>
+        <input id="y-to" type="number" inputmode="numeric" min="1990" max="2030" placeholder="止">
+      </div>
+      <h2>质量标记</h2>
+      <div id="filter-qm" class="chips qm-filter-chips" aria-label="按质量标记筛选"></div>
+      <button id="reset" class="ghost small">重置筛选</button>
+    </section>
+
+    <section class="side-block">
+      <h2>品牌</h2>
+      <div id="brand-rail" class="brand-rail"></div>
+      <button id="brand-apply" class="ghost small filter-apply" type="button">确定品牌</button>
+    </section>
+
+    <section class="side-block stats-block">
+      <h2>数据概览</h2>
+      <div id="stats" class="stats"></div>
+    </section>
+  </aside>
+
+  <section class="content">
+    <div id="breadcrumbs" class="breadcrumbs" aria-label="当前位置"></div>
+    <section class="archive-hero" aria-label="档案馆概览">
+      <div class="hero-copy">
+        <div class="hero-kicker">LOCAL SOUND LIBRARY</div>
+        <h2>系统铃声档案馆</h2>
+        <p>按品牌、系统年份和铃声类型，快速定位并试听本地声音资产。</p>
+        <div class="hero-actions"><button type="button" id="hero-random" class="ghost small hero-random" title="随机抽一个铃声或铃声包试听">🎲 随机发现</button><button type="button" id="hero-intake" class="ghost small hero-intake" title="新包入库向导：拖入新 zip，识别品牌 / 包名 / 年份并生成待上传清单">⇪ 新包入库</button><span class="hero-random-tip">不知道听什么？交给运气决定 · 新包入库在本地完成</span></div>
+      </div>
+      <div class="hero-facts">
+        <div class="hero-fact"><strong id="hero-package-count">—</strong><span>铃声包</span></div>
+        <div class="hero-fact"><strong id="hero-audio-count">—</strong><span>音频文件</span></div>
+        <div class="hero-fact"><strong id="hero-brand-count">—</strong><span>品牌</span></div>
+      </div>
+    </section>
+    <div class="toolbar">
+      <div id="result-info" class="result-info">加载中…</div>
+      <button id="filter-toggle" class="ghost small filter-toggle" type="button" aria-expanded="false">筛选</button>
+      <div class="toolbar-right">
+        <button id="intake-view" class="ghost small" type="button">新包入库</button>
+        <button id="backup-view" class="ghost small" type="button" title="用户数据一键备份与恢复：收藏 / 标签 / 标记 / 设置导出为单个 JSON">备份/恢复</button>
+        <button id="file-view" class="ghost small" type="button">文件浏览</button>
+        <button id="overlap-view" class="ghost small" type="button">重复/重叠</button>
+        <button id="favorites-view" class="ghost small" type="button">收藏铃声</button>
+        <button id="favorites-export-json" class="ghost small" type="button">收藏导出 JSON</button>
+        <button id="favorites-export-csv" class="ghost small" type="button">收藏导出 CSV</button>
+        <button id="favorites-import" class="ghost small" type="button">收藏导入</button>
+        <input id="favorites-import-file" type="file" accept=".json,.csv,application/json,text/csv" hidden>
+        <button id="playlist-view" class="ghost small" type="button">播放队列</button>
+        <button id="export-view" class="ghost small" type="button">导出 CSV</button>
+        <button id="export-md" class="ghost small" type="button">导出 Markdown</button>
+        <button id="save-filter" class="ghost small" type="button">保存筛选</button>
+        <button id="print-view" class="ghost small" type="button">打印</button>
+        <div class="view-switch" role="group" aria-label="条目视图"><button id="card-view" class="ghost small on" type="button" aria-pressed="true">卡片</button><button id="list-view" class="ghost small" type="button" aria-pressed="false">列表</button></div>
+        <label class="sort-label">排序
+          <select id="sort" class="sel">
+            <option value="name-asc">名称 A→Z</option>
+            <option value="name-desc">名称 Z→A</option>
+            <option value="system-year-asc">系统年份早→晚</option>
+            <option value="system-year-desc">系统年份晚→早</option>
+            <option value="audio-desc">音频数多→少</option>
+            <option value="audio-asc">音频数少→多</option>
+            <option value="size-desc">体积大→小</option>
+            <option value="id">编号</option>
+          </select>
+        </label>
+        <label class="sort-label">每页
+          <select id="page-size" class="sel">
+            <option>24</option><option selected>48</option><option>96</option><option>200</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <div id="filter-chips" class="active-filter-chips" aria-label="当前筛选条件"></div>
+    <div id="offline-banner" class="offline-banner" hidden></div>
+
+    <div id="file-panel" class="analysis-panel" hidden></div>
+    <div id="overlap-panel" class="analysis-panel" hidden></div>
+    <div id="stats-panel" class="analysis-panel" hidden></div>
+    <div id="random-panel" class="analysis-panel random-panel" hidden></div>
+    <div id="quality-panel" class="analysis-panel quality-panel" hidden></div>
+    <div id="charts-panel" class="analysis-panel charts-panel" hidden></div>
+    <div id="intake-panel" class="analysis-panel intake-panel" hidden></div>
+    <div id="backup-panel" class="analysis-panel backup-panel" hidden></div>
+    <div id="alpha-index" class="alpha-index" aria-label="名称首字索引"></div>
+    <div id="cards" class="cards" aria-live="polite"></div>
+    <div id="empty" class="empty" hidden>没有匹配的条目。试试放宽筛选或清空搜索词。</div>
+
+    <nav id="pager" class="pager" aria-label="分页"></nav>
+  </section>
+</main>
+
+<nav class="mobile-bottom-nav" aria-label="移动端档案馆导航">
+  <div class="mobile-nav-liquid" aria-hidden="true"></div>
+  <button type="button" class="mobile-nav-item on" data-nav-action="all" data-nav-index="0"><span class="mobile-nav-icon">▦</span><span>全部</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="favorites" data-nav-index="1"><span class="mobile-nav-icon">★</span><span>收藏</span></button>
+  <button type="button" class="mobile-nav-item mobile-nav-main" data-nav-action="playlist" data-nav-index="2"><span class="mobile-nav-icon">≡</span><span>队列</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="files" data-nav-index="3"><span class="mobile-nav-icon">⌁</span><span>文件</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="overlap" data-nav-index="4"><span class="mobile-nav-icon">◇</span><span>分析</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="stats" data-nav-index="5"><span class="mobile-nav-icon">▤</span><span>统计</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="random" data-nav-index="6"><span class="mobile-nav-icon">🎲</span><span>随机</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="charts" data-nav-index="7"><span class="mobile-nav-icon">♪</span><span>榜单</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="quality" data-nav-index="8"><span class="mobile-nav-icon">✓</span><span>标记</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="backup" data-nav-index="9"><span class="mobile-nav-icon">⛨</span><span>备份</span></button>
+</nav>
+
+<footer class="foot">
+  <span id="foot-info"></span>
+  <span>数据：旧索引 + 年份补强（research）+ 补充拆包 v2 · 生成于 __GENERATED_AT__</span>
+</footer>
+
+<div id="drawer-mask" class="drawer-mask"></div>
+<aside id="drawer" class="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <div class="drawer-head-copy"><span class="drawer-kicker">ARCHIVE RECORD</span><h3>详情</h3></div>
+    <button id="drawer-close" class="drawer-close" title="关闭（Esc）" aria-label="关闭">×</button>
+  </div>
+  <div class="drawer-body"></div>
+</aside>
+
+<script>/*__JS__*/</script>
+</body>
+</html>

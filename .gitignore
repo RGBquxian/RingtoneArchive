@@ -1,0 +1,9 @@
+# 本地开发记录与个人数据
+.workbuddy/
+# 构建与发布产物（可运行版本见 GitHub Releases）
+dist/
+build/
+# Python 缓存
+__pycache__/
+*.pyc
+*.pyo

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PWA 状态探针</title>
+<style>
+  body{margin:0;padding:18px;background:#0f172a;color:#cbd5e1;font:13px/1.7 system-ui,"Microsoft YaHei",sans-serif}
+  pre{margin:0;padding:16px;border-radius:14px;background:#111827;color:#a7f3d0;font:12px/1.75 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
+  iframe{position:absolute;left:-9999px;width:390px;height:800px;border:0}
+</style>
+</head>
+<body>
+<pre id="out">probe starting…</pre>
+<iframe id="frame" src="../index/catalog.html"></iframe>
+<script>
+(function () {
+  var out = document.getElementById("out");
+  var lines = [];
+  function log(k, v) { lines.push(k + " : " + v); out.textContent = lines.join("\n"); }
+  var frame = document.getElementById("frame");
+  frame.addEventListener("load", function () {
+    var w = frame.contentWindow;
+    setTimeout(function () {
+      try {
+        log("location", location.origin + location.pathname);
+        log("iframe url", w.location.href);
+        var sw = w.navigator.serviceWorker;
+        log("serviceWorker in navigator", !!sw);
+        if (!sw) return;
+        log("controller", sw.controller ? sw.controller.scriptURL : "(null, first load)");
+        sw.getRegistration().then(function (reg) {
+          log("registration scope", reg ? reg.scope : "(none)");
+          log("active script", reg && reg.active ? reg.active.scriptURL : "(none)");
+          log("waiting", reg && reg.waiting ? "yes" : "no");
+          log("installing", reg && reg.installing ? "yes" : "no");
+          log("registration updateViaCache", reg ? reg.updateViaCache : "-");
+          return w.caches.keys();
+        }).then(function (keys) {
+          log("cache names", keys.join(", ") || "(none)");
+          return w.caches.open("ringtone-archive-shell-v4").then(function (c) { return c.keys(); }).then(function (reqs) {
+            log("v4 cached entries", reqs.map(function (r) { return new URL(r.url).pathname; }).join("  "));
+          }).catch(function (e) { log("v4 cache", "missing (" + e.message + ")"); });
+        }).catch(function (e) { log("sw error", e.message); });
+      } catch (e) { log("probe error", e.message); }
+    }, 2500);
+  });
+})();
+</script>
+</body>
+</html>
