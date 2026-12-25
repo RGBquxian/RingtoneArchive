@@ -21,7 +21,7 @@
 ;     [/LOG="x.log"] [/NORESTART]；静默卸载：<安装目录>\unins000.exe /SILENT。
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.0.1"
 #endif
 #ifndef AppGuid
   #define AppGuid "D0D1D7C4-378B-4C7C-A7B4-CEEB9294242D"

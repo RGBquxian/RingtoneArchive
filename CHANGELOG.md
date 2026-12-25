@@ -4,6 +4,23 @@
 `tools/exe_entry.py` 的 `VERSION`；发版流程与同步规则见 `README.md`「开发约定 → 版本号与发版」。
 新版本请在本文件最上方追加条目（`## [x.y.z] - YYYY-MM-DD`），不要改写旧条目。
 
+## [1.0.1] - 2026-12-25
+
+小版本更新：热门榜单新增 OPPO《缓和》；按需下载 ffmpeg；文件浏览与选中反馈优化。
+
+### 新增
+
+- 热门铃声榜新增 OPPO《缓和》（`oppo-huanhe`）：按用户试听核对收录 ColorOS 2 / 3 / 5 的 `ringtones/ringtone_001.ogg` 三个版本（ColorOS 2 为主版本）；榜单现为 26 首 / 124 版本 / 12 品牌 / 覆盖 169 个整包。
+- 按需下载 ffmpeg：服务面板新增「试听转换（ffmpeg）」一行，未检测到 ffmpeg 时可一键下载 gyan.dev 的 Windows essentials 版（约 113 MB，纯标准库解压只取 `ffmpeg.exe`）到可选组件目录，完成后无需重启即可转码；`python tools/catalog_ffmpeg.py status|download|remove`；服务端新增 `GET /__ffmpeg` 与 `POST /__service {action: ffmpeg_download|ffmpeg_remove}`。
+- 文件浏览面板头部新增「← 返回列表」按钮：一键回到铃声列表并保留当前筛选。
+- 选中卡片高亮增强：更明显的蓝色描边与外发光、右上角「✓ 已选中」角标、选中时弹入动画。
+- 仓库自检 `tools/ci_check.py` 增加模板占位符与构建脚本替换的一致性检查、`catalog.css` 花括号配对检查。
+- README 顶部新增项目主页链接（GitHub Pages 落地页 `docs/index.html`）。
+
+### 变更
+
+- GitHub Pages 落地页（`docs/index.html`）：新增热门榜单截图、新鲜数字（26 首 / 124 版本 / 169 包）、页脚「更新日志」链接。
+
 ## [1.0.0] - 2026-12-25
 
 首个正式版。

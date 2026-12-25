@@ -43,7 +43,7 @@ import time
 import traceback
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 APP_TITLE = "系统铃声档案馆"
 
 # 源码运行时把 tools/ 加入 sys.path；冻结打包时 --paths tools 已把它们作为顶层模块收进来。
