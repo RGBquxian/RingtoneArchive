@@ -141,6 +141,13 @@ dist\RingtoneArchive\RingtoneArchive.exe --version
 第 30 项把 ffmpeg（`imageio_ffmpeg` 自带的 `ffmpeg-win-x86_64`，约 100.5 MB，原来占 `_internal\` 181.3 MB 的一半多）**移出主包**：`build_exe.py` 加 `--exclude-module imageio_ffmpeg`，主包 181.3 MB → **80.7 MB**、zip 67.9 MB → **30.8 MB**。缺 ffmpeg 时 amr / wma / aiff / aif / ape / qcp 这 6 类（约 3%）不转码（`/__audio` 返回原始字节，页面提示「需要 ffmpeg 转码」），其余 97% 照常（mid / imy / mxmf / mmf 由内置合成器合成，不需要 ffmpeg）。
 
 - **启用方式（任选其一，优先级从高到低）**：`RINGTONE_FFMPEG=<ffmpeg.exe 路径>`（`off`/`0`/`none` 禁用）→ 系统 PATH 里的 `ffmpeg` → **可选组件目录**（`<程序目录>\ffmpeg\ffmpeg.exe` 或 `<程序目录>\ffmpeg\bin\ffmpeg.exe`，其次 `<数据目录>\ffmpeg\…`，打包版数据目录 `%LOCALAPPDATA%\RingtoneArchive`，源码运行是工作区根 `ffmpeg\` 与 `.workbuddy\ffmpeg\`）→ 已安装的 `imageio_ffmpeg`。可选组件目录由 `tools/catalog_paths.py` 的 `optional_ffmpeg_dirs()` / `find_optional_ffmpeg()` 统一给出（源码与打包版都可用）；`serve_catalog.find_ffmpeg()` 与 `catalog_diag._detect_ffmpeg()` 用同一顺序，诊断报告里来源显示「可选组件目录」。
+- **按需下载（第 30 项延伸）**：服务面板里新增「试听转换（ffmpeg）」一行——未检测到 ffmpeg 时提供「下载 ffmpeg（约 113 MB）」按钮，
+  GitHub Pages / gyan.dev 的稳定 release 地址（`https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip`）下载 Windows essentials 版 zip，
+  用纯标准库 `zipfile` 只取出包内 `bin/ffmpeg.exe` 并放到可选组件目录（`<数据目录>\ffmpeg\ffmpeg.exe`），下载完成后服务**无需重启**即可转码
+  （`serve_catalog` 的 `refresh_ffmpeg()` 会重新探测并清空音频缓存）；下载为后台线程，面板每秒轮询 `GET /__ffmpeg` 显示进度。
+  已检测到 ffmpeg 时显示来源（环境变量 / PATH / 可选组件目录 / imageio_ffmpeg）；来源是「可选组件目录」时多一个「移除 ffmpeg」按钮。
+  命令行：`python tools/catalog_ffmpeg.py status | download | remove`（`RINGTONE_FFMPEG_URL` 可覆盖下载地址，`RINGTONE_FFMPEG_OFFLINE=1` 禁止联网下载）。
+  压缩包条目名会过滤路径穿越（`..` / 绝对路径），只取 `ffmpeg.exe`，不落盘其它文件；不执行下载的文件。
 - **怎么放**：下载 Windows 版 ffmpeg（官方 https://www.gyan.dev/ffmpeg/builds/ 或 https://github.com/BtbN/FFmpeg-Builds/releases），解压出 `ffmpeg.exe`，在 `RingtoneArchive\` 下新建 `ffmpeg\` 文件夹放进去（即 `RingtoneArchive\ffmpeg\ffmpeg.exe`，与 `RingtoneArchive.exe` 同层），重启服务（`RingtoneArchive.exe stop` 再 `start`，或托盘「重启服务」）即可；`/__status` 的 `ffmpeg` 变为 `true`，`diag` 报告「ffmpeg 转码：可用（…；来源：可选组件目录）」。不想放进程序目录也可放 `%LOCALAPPDATA%\RingtoneArchive\ffmpeg\ffmpeg.exe`。**不放入也不影响其余功能**。
 - **源码运行**：`tools/serve_catalog.py` 的 `find_ffmpeg()` 同样先找工作区根 `ffmpeg\ffmpeg.exe` / `.workbuddy\ffmpeg\ffmpeg.exe`；本机 pip 安装的 `imageio_ffmpeg` 仍会被最后兜底找到（实测源码模式 `ffmpeg:true` 来源 `imageio_ffmpeg`）。
 - **实测**（本机 2026-12-24，新 exe + 新 zip）：无 ffmpeg 时 `/__status` `ffmpeg:false`、`synth:true`；mp3 `X-Audio-Mode: native` 200（224,806 B）、mid `synth` 200（1,550,598 B）、amr `native` 200（1,248 B 原始 `#!AMR`）；把本机 `imageio_ffmpeg` 的 ffmpeg.exe 复制到 `<程序目录>\ffmpeg\ffmpeg.exe` 后重启 → `ffmpeg:true`、amr `transcode` 200（11,642 B MP3，`ID3` 头）；`RINGTONE_FFMPEG=off` 时即使有可选组件仍 `ffmpeg:false`；放到 `<数据目录>\ffmpeg\` 也可启用；`_internal` 内无任何 ffmpeg / imageio_ffmpeg 文件。

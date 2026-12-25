@@ -357,7 +357,91 @@
         renderServicePanel(true);
       });
   }
+  /* ---------- 第 30 项延伸（按需下载 ffmpeg）：服务面板里的 ffmpeg 行 ----------
+     未检测到 ffmpeg 时显示「下载 ffmpeg」按钮（约 113 MB，后台下载，完成后自动刷新探测）；
+     已安装时显示来源，若来自可选组件目录可移除。状态来自 GET /__ffmpeg，每秒轮询一次直到下载结束。 */
+  var SERVICE_FFMPEG = null;     // 最近一次 /__ffmpeg 的响应
+  var SERVICE_FFMPEG_BUSY = false;
+  var SERVICE_FFMPEG_MSG = null;
+  var SERVICE_FFMPEG_TIMER = null;
+  function serviceFfmpegRow() {
+    var d = SERVICE_FFMPEG || {};
+    var dl = d.download || {};
+    var installed = !!d.installed;
+    var downloading = dl.status === "downloading" || SERVICE_FFMPEG_BUSY;
+    var key = [installed ? "i" : "n", downloading ? "d" : "o", dl.status || "", dl.bytes || 0, d.source || "", SERVICE_FFMPEG_MSG ? (SERVICE_FFMPEG_MSG.kind + ":" + SERVICE_FFMPEG_MSG.text) : ""].join("|");
+    var desc = installed
+      ? ("已检测到 ffmpeg（" + esc(d.source || "未知来源") + "），amr / wma / aiff / ape / qcp 6 类可转码试听。")
+      : "未检测到 ffmpeg：amr / wma / aiff / ape / qcp 6 类（约 3%）暂不可试听，其余 97% 照常。";
+    var btn = "";
+    if (downloading) {
+      var mb = Math.round((dl.bytes || 0) / 1024 / 1024);
+      btn = '<button type="button" class="ghost small" id="service-ffmpeg-dl" disabled>正在下载… ' + mb + ' MB</button>';
+    } else if (!installed) {
+      btn = '<button type="button" class="ghost small" id="service-ffmpeg-dl">下载 ffmpeg（约 113 MB）</button>';
+    } else if (d.source === "可选组件目录") {
+      btn = '<button type="button" class="ghost small" id="service-ffmpeg-remove">移除 ffmpeg</button>';
+    }
+    var html = '<div class="service-diag-row"><div class="service-diag-main"><span title="amr / wma / aiff / ape / qcp 转码试听需要 ffmpeg；下载后放到可选组件目录，无需重装">试听转换（ffmpeg）</span><em>' + desc + '</em></div>' +
+      '<div class="service-diag-btns">' + btn + '</div></div>' +
+      (SERVICE_FFMPEG_MSG ? '<p class="service-root-msg ' + esc(SERVICE_FFMPEG_MSG.kind || "") + '">' + esc(SERVICE_FFMPEG_MSG.text) + '</p>' : '');
+    return { key: key, html: html };
+  }
+  function bindServiceFfmpegButtons() {
+    var dl = $("service-ffmpeg-dl"); if (dl) dl.onclick = serviceFfmpegDownload;
+    var rm = $("service-ffmpeg-remove"); if (rm) rm.onclick = serviceFfmpegRemove;
+    var rd = $("service-ffmpeg-refresh"); if (rd) rd.onclick = function () { serviceFfmpegRefresh(true); };
+  }
+  function serviceFfmpegRefresh(force) {
+    if (SERVICE_FFMPEG_TIMER) { clearTimeout(SERVICE_FFMPEG_TIMER); SERVICE_FFMPEG_TIMER = null; }
+    fetch(SERVICE_STATUS_BASE + "/__ffmpeg", { cache: "no-store" })
+      .then(function (r) { return r.json().catch(function () { return null; }); })
+      .then(function (j) {
+        if (j && j.ok) { SERVICE_FFMPEG = j; renderServicePanel(true); }
+        var dl = j && j.download;
+        if (dl && dl.status === "downloading") { SERVICE_FFMPEG_TIMER = setTimeout(serviceFfmpegRefresh, 1000); }
+        else if (dl && dl.status === "done") { SERVICE_FFMPEG_MSG = { kind: "ok", text: "ffmpeg 已安装，amr / wma / aiff / ape / qcp 6 类现在可以转码试听了。" }; notify("ffmpeg 已安装", "success", 2600); renderServicePanel(true); }
+        else if (dl && dl.status === "error") { SERVICE_FFMPEG_MSG = { kind: "bad", text: dl.error || "ffmpeg 下载失败" }; notify(dl.error || "ffmpeg 下载失败", "error", 3000); renderServicePanel(true); }
+      })
+      .catch(function () {});
+  }
+  function serviceFfmpegDownload() {
+    if (SERVICE_FFMPEG_BUSY) return;
+    SERVICE_FFMPEG_BUSY = true; SERVICE_FFMPEG_MSG = null;
+    renderServicePanel(true);
+    fetch(SERVICE_STATUS_BASE + "/__service", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ffmpeg_download" }) })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: "服务返回异常（HTTP " + r.status + "）" }; }); })
+      .then(function (j) {
+        SERVICE_FFMPEG_BUSY = false;
+        if (j && j.ok) {
+          SERVICE_FFMPEG_MSG = { kind: "ok", text: "已开始后台下载（约 113 MB），完成后会自动提示。" };
+          notify("已开始下载 ffmpeg", "info", 2200);
+          serviceFfmpegRefresh();
+        } else {
+          SERVICE_FFMPEG_MSG = { kind: "bad", text: (j && j.error) || "启动下载失败" };
+          renderServicePanel(true);
+        }
+      })
+      .catch(function () {
+        SERVICE_FFMPEG_BUSY = false;
+        SERVICE_FFMPEG_MSG = { kind: "bad", text: "服务未响应，下载未开始；请确认本地服务正在运行后重试。" };
+        renderServicePanel(true);
+      });
+  }
+  function serviceFfmpegRemove() {
+    SERVICE_FFMPEG_MSG = null;
+    fetch(SERVICE_STATUS_BASE + "/__service", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ffmpeg_remove" }) })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: "服务返回异常" }; }); })
+      .then(function (j) {
+        if (j && j.ok) { SERVICE_FFMPEG_MSG = { kind: "ok", text: "已移除 ffmpeg。" }; notify("已移除 ffmpeg", "success", 2200); }
+        else { SERVICE_FFMPEG_MSG = { kind: "bad", text: (j && j.error) || "移除失败" }; }
+        serviceFfmpegRefresh();
+      })
+      .catch(function () { SERVICE_FFMPEG_MSG = { kind: "bad", text: "服务未响应，移除未执行。" }; renderServicePanel(true); });
+  }
+
   function renderServicePanel(force) {
+    if (SERVICE_FFMPEG === null && typeof serviceFfmpegRefresh === "function") { if (!SERVICE_FFMPEG_TIMER) serviceFfmpegRefresh(); }
     var body = $("service-body"); if (!body) return;
     var d = LOCAL_SERVICE_DATA;
     if (!d) {
@@ -387,7 +471,8 @@
        第 22 项：素材库目录状态（可用/自定义/报错/操作提示）也计入 key，变了或 force=true 时重建。 */
     var libNow = serviceLibState(d);
     var diagNow = serviceDiagRow();
-    var qrKeyNow = (lan ? "lan|" + (d.lan_url || "") : "local") + "|" + (SERVICE_QR_COLLAPSED ? "c" : "o") + "|lib:" + libNow.key + "|diag:" + diagNow.key;
+    var ffmpegNow = serviceFfmpegRow();
+    var qrKeyNow = (lan ? "lan|" + (d.lan_url || "") : "local") + "|" + (SERVICE_QR_COLLAPSED ? "c" : "o") + "|lib:" + libNow.key + "|diag:" + diagNow.key + "|ff:" + ffmpegNow.key;
     var keepKey = body.getAttribute("data-service-qr-key");
     if (!force && keepKey === qrKeyNow && body.querySelector(".service-status-line")) {
       var line = body.querySelector(".service-status-line");
@@ -408,6 +493,7 @@
       '<dl class="service-facts">' + rows.map(function (r) { return '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>'; }).join("") + '</dl>' +
       libNow.html +
       diagNow.html +
+      ffmpegNow.html +
       (lan && d.lan_url ? '<div class="service-url"><span>手机访问地址</span><code>' + esc(d.lan_url) + '</code><button type="button" class="ghost small" id="service-copy-url">复制</button></div>' + serviceQrHtml(d.lan_url) : '') +
       (!lan ? '<div class="service-qr-hint"><span class="service-qr-hint-icon" aria-hidden="true">▦</span><span>开启局域网模式后，这里会显示手机扫码访问的二维码。</span><button type="button" class="ghost small" id="service-qr-lan-on">开启局域网模式</button></div>' : '') +
       '<div class="service-actions">' +
@@ -436,6 +522,7 @@
     var stop = $("service-stop"); if (stop) stop.onclick = function () { serviceAction("stop", "正在停止服务…"); };
     bindServiceLibButtons();
     bindServiceDiagButtons();
+    bindServiceFfmpegButtons();
   }
   /* ---------- 第 17 项（清单）：手机访问二维码 ---------- */
   function serviceQrSrc(url) { return SERVICE_STATUS_BASE + "/__qr?text=" + encodeURIComponent(url || ""); }

@@ -111,6 +111,38 @@ def find_ffmpeg():
 
 
 FFMPEG = find_ffmpeg()
+FFMPEG_LOCK = threading.Lock()
+# 第 30 项延伸（按需下载 ffmpeg）：后台下载状态，供 /__ffmpeg 轮询与前端提示。
+# status: idle | downloading | done | error
+FFMPEG_DL = {"status": "idle", "bytes": 0, "error": "", "path": ""}
+
+
+def refresh_ffmpeg():
+    """第 30 项延伸：重新探测 ffmpeg（下载完成 / 移除之后调用），更新模块全局 FFMPEG。"""
+    global FFMPEG
+    with FFMPEG_LOCK:
+        FFMPEG = find_ffmpeg()
+    return FFMPEG
+
+
+def _ffmpeg_download_worker():
+    """后台线程：下载 ffmpeg.exe 到可选组件目录；完成后刷新 FFMPEG 全局并清空音频缓存。"""
+    global FFMPEG_DL
+    try:
+        import catalog_ffmpeg
+        def cb(n):
+            FFMPEG_DL["bytes"] = int(n)
+        r = catalog_ffmpeg.download(progress_cb=cb)
+        if r.get("ok"):
+            refresh_ffmpeg()
+            with AUDIO_CACHE_LOCK:
+                AUDIO_CACHE.clear()
+            FFMPEG_DL.update({"status": "done", "path": r.get("path", ""), "error": ""})
+        else:
+            FFMPEG_DL.update({"status": "error", "error": r.get("error", "下载失败")})
+    except Exception as exc:
+        FFMPEG_DL.update({"status": "error", "error": str(exc)})
+
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # 转码/合成结果的内存 LRU 缓存（不落盘）：重复播放与 Range 分段请求直接命中。
 AUDIO_CACHE = collections.OrderedDict()
@@ -346,6 +378,9 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/__icon":
             self.serve_icon()
             return
+        if parsed.path == "/__ffmpeg":
+            self.serve_ffmpeg(urllib.parse.parse_qs(parsed.query, keep_blank_values=True))
+            return
         super().do_GET()
 
     def do_POST(self):
@@ -371,6 +406,10 @@ class Handler(SimpleHTTPRequestHandler):
         if action == "diag":
             # 第 23 项：导出诊断 / 反馈报告（只读采集，写 <数据目录>\catalog_diag_*.txt）——同步完成
             self.serve_diag_action()
+            return
+        if action in ("ffmpeg_download", "ffmpeg_remove"):
+            # 第 30 项延伸：按需下载 ffmpeg（后台线程）/ 移除可选组件目录里的 ffmpeg.exe
+            self.serve_ffmpeg_action(action)
             return
         self.serve_service_action(action)
 
@@ -474,6 +513,45 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
+
+    def serve_ffmpeg(self, query):
+        """第 30 项延伸：ffmpeg 状态（是否安装、路径、来源、可选组件目录、后台下载进度）。"""
+        try:
+            import catalog_ffmpeg
+            st = catalog_ffmpeg.status()
+        except Exception as exc:
+            st = {"installed": bool(FFMPEG), "path": FFMPEG or "", "source": "", "dirs": [], "target_dir": "", "error": str(exc)}
+        st = dict(st)
+        st["ok"] = True
+        st["ffmpeg"] = bool(FFMPEG)
+        st["download"] = dict(FFMPEG_DL)
+        self.send_json(st)
+
+    def serve_ffmpeg_action(self, action):
+        """第 30 项延伸：ffmpeg_download 启动后台下载（立即返回，前端轮询 /__ffmpeg）；ffmpeg_remove 删除。"""
+        global FFMPEG_DL
+        if action == "ffmpeg_remove":
+            try:
+                import catalog_ffmpeg
+                r = catalog_ffmpeg.remove()
+            except Exception as exc:
+                r = {"ok": False, "error": str(exc)}
+            refresh_ffmpeg()
+            with AUDIO_CACHE_LOCK:
+                AUDIO_CACHE.clear()
+            FFMPEG_DL.update({"status": "idle", "error": "", "bytes": 0, "path": ""})
+            out = {"ok": bool(r.get("ok")), "action": "ffmpeg_remove", "removed": r.get("removed", []), "ffmpeg": bool(FFMPEG)}
+            if not r.get("ok"):
+                out["error"] = r.get("error", "删除失败")
+            self.send_json(out, 200 if out["ok"] else 400)
+            return
+        # 已有下载在跑：直接告知进行中，不重复起线程
+        if FFMPEG_DL.get("status") == "downloading":
+            self.send_json({"ok": True, "action": "ffmpeg_download", "started": False, "already": True, "download": dict(FFMPEG_DL)})
+            return
+        FFMPEG_DL.update({"status": "downloading", "bytes": 0, "error": "", "path": ""})
+        threading.Thread(target=_ffmpeg_download_worker, daemon=True).start()
+        self.send_json({"ok": True, "action": "ffmpeg_download", "started": True, "download": dict(FFMPEG_DL)})
 
     def serve_qr(self, query):
         """局域网手机访问二维码（SVG）：?text=... 缺省用当前局域网地址；?download=1 作为附件下载。"""
