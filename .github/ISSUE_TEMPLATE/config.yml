@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "📦 下载最新版本"
+    url: "https://github.com/RGBquxian/RingtoneArchive/releases/latest"
+    about: "安装版 / 绿色版 zip 与 SHA256 校验文件"
+  - name: "💬 使用交流（Discussions）"
+    url: "https://github.com/RGBquxian/RingtoneArchive/discussions"
+    about: "使用交流、问题求助、展示与自由讨论"

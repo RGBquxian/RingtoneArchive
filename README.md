@@ -1,5 +1,7 @@
 # 系统铃声档案馆
 
+[![Release](https://img.shields.io/github/v/release/RGBquxian/RingtoneArchive?label=release&color=2f6f4f)](https://github.com/RGBquxian/RingtoneArchive/releases/latest) [![License](https://img.shields.io/github/license/RGBquxian/RingtoneArchive?color=2f6f4f)](LICENSE) [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-4b5563)](https://github.com/RGBquxian/RingtoneArchive/releases/latest) [![CI](https://github.com/RGBquxian/RingtoneArchive/actions/workflows/ci.yml/badge.svg)](https://github.com/RGBquxian/RingtoneArchive/actions/workflows/ci.yml)
+
 本地系统铃声合集（1,103 个整包 / 585 个子包 / 130,107 条音频；第 32 项合并近重复后，合并前为 1,110 包 / 131,255 条）的**离线目录页、文件浏览与试听工具**。
 
 > **非官方声明**：本项目是个人 / 社区的非官方整理工具，与任何手机品牌方均无隶属、合作或授权关系；仓库不含铃声音频、品牌官方 Logo / 宣传图 / 产品图（封面为原创声波模板 + 文字），品牌与系统名称仅作分类识别之用。详见根目录 [`NOTICE.md`](NOTICE.md)。
@@ -234,6 +236,11 @@ python tools/catalog_service.py start --lan
 ├─ README.md                  项目说明（本文档）
 ├─ CHANGELOG.md               第 38 项：更新日志（版本变更；版本号与 tools/exe_entry.py 的 VERSION 同步）
 ├─ NOTICE.md                  第 40 项：非官方声明 / 商标与版权边界 / 删除通道（代码许可只覆盖原创代码与原创图形）
+├─ LICENSE                    MIT 许可证（仅覆盖原创代码、文档与原创图形；见 NOTICE.md）
+├─ CONTRIBUTING.md            贡献指南（反馈 / 开发环境 / 本地检查 / PR 约定）
+├─ SECURITY.md                安全策略、隐私说明与版权 / 删除请求通道
+├─ .github/                   Issue 模板（Bug / 功能建议 / 铃声线索）、PR 模板、CI（ci.yml：ci_check + node --check）
+├─ docs/                      示意图（desk_v2.png）与仓库社交预览图（social_preview.png）
 ├─ index/                     构建产物（不要手改，由 tools/build_catalog.py 生成）
 │  ├─ catalog.html            单页应用（内联模板 + 样式，纯静态）
 │  ├─ catalog_data.js         前端数据 window.CATALOG（索引重算结果）
@@ -277,6 +284,7 @@ python tools/catalog_service.py start --lan
 │  ├─ build_charts.py         第 39 项：热门铃声榜数据生成（读 charts_seed.json + 旧索引，校验版本引用、统计覆盖度、算热度 → index/charts.json；--check 只校验）
 │  ├─ charts_seed.json        第 39 项：榜单策展种子（25 首的代表版本 / 别名 / 标签 / 编辑热度 / 依据链接；新增或改榜单只改这里）
 │  ├─ smoke_exe.py            第 37 项：打包产物冒烟脚本（python tools/smoke_exe.py [--exe PATH]；34 项检查：CLI/默认动作/服务/停止/qr/diag/autostart；隔离 LOCALAPPDATA 到临时目录，不改真实数据）
+│  ├─ ci_check.py             仓库自检（CI 与本地共用：Python 编译 / JSON / 必需文件；python tools/ci_check.py）
 │  ├─ legacy/                 第 36 项：已归档的一次性数据脚本（year_research.py、build_year_supplement.py、build_year_quality.py、build_split_supplement.py、build_entry_cleanup.py、build_batches.py；仍被 import_package.py 按顺序调用）
 │  └─ year_quality_overrides.json  年份人工修正表（build_catalog.py 与 legacy/build_year_quality.py 共用，故留在 tools/）
 ├─ dist/
@@ -422,6 +430,16 @@ python tools/validate_catalog.py
 - **封面为原创统一模板（第 40 项 P0，合规版）**：为避开商标 / 版权风险，**不使用**任何品牌官方 Logo、官方宣传图或产品图，也不按品牌官方配色 / 字体仿制；封面只有中性色渐变、原创声波柱、系统 / 品牌名文字与「非官方整理 · 仅供识别」标注（详见 `NOTICE.md`）。同一品牌 / 系统的多个包共用一张；列表视图不显示封面；若获得权利人授权要换图，可自行替换 `index/covers/` 同名文件（不建议把官方图放进公开仓库）。
 - **PMD 暂不支持试听（第 33 项摸底）**：全库 164 个 `.pmd`（占 0.13%），只分布在 2 个包——`三星/功能机及其余系统/三星功能机系列一（28款）.zip`（p0417）134 个（子包 s02 三星SCH-X909 27、s03 三星SCH-F679 103、s04 三星SPH-A900 4）与 `泛泰/泛泰C740.zip`（p0816）30 个（`system/`）。两包都有充足可播音频（p0417 其余 2,542 个：MIDI 1,257 / MMF 395 / QCP 366 / WAV 234 / MP3 207 / MXMF 81 / IMY 2；p0816 另有 MP3 10 / WAV 2），含 PMD 的子包内也都有 MIDI/WAV 等替代；未实现高通 CMX 解码器，前端对 pmd 显示「PMD（高通 CMX）格式暂不支持试听」。
 - **自动更新提示条不出现（第 31 项）**：顶部「发现新版本」提示条只在本地服务在线、`GET /__update` 返回 `ok=true && has_update=true` 且当前版本号未被「稍后」记入 `catalogUpdateDismissed` 时显示；离线 / `file://` 静态打开 / GitHub 仓库尚未发布 Release 时静默。`python tools/catalog_update.py check --force` 可直接看结果。
+---
+
+## 反馈与贡献
+
+- **遇到问题 / 想要新功能**：到 [Issues](https://github.com/RGBquxian/RingtoneArchive/issues/new/choose) 选择对应模板；反馈播放 / 识别问题请附上托盘「导出诊断报告…」或 `RingtoneArchive.exe diag` 生成的 `catalog_diag_*.txt`（贴之前请自行检查并去掉不想公开的本机路径）。
+- **热门铃声线索**：用「🎵 热门铃声线索」模板推荐（名称 / 品牌 / 系统版本 / 来源），核对后加入热门榜单。
+- **交流讨论**：[Discussions](https://github.com/RGBquxian/RingtoneArchive/discussions)。
+- **版权 / 商标 / 删除请求**：见 [`SECURITY.md`](SECURITY.md) 与 [`NOTICE.md`](NOTICE.md)。
+- **参与开发**：见 [`CONTRIBUTING.md`](CONTRIBUTING.md)；提交前跑 `python tools/ci_check.py`（CI 同款检查，另加 `node --check templates/catalog.js`）。
+
 ---
 
 ## 开发约定

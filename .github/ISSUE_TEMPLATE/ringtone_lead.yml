@@ -1,0 +1,65 @@
+name: "🎵 热门铃声线索"
+description: "推荐一首热门 / 经典铃声（抖音、B 站、社区里看到的），帮助完善热门榜单"
+title: "[铃声线索] "
+labels: ["ringtone-lead"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎推荐铃声！我们会按你的线索在合集里核对文件与系统版本，确认后加入「热门榜单」。
+        如果能附上**截图 / 录音片段 / 原视频链接**，核对会快很多。
+
+  - type: input
+    id: name
+    attributes:
+      label: "铃声名称"
+      placeholder: "中文名 / 英文名 / 文件名，知道几个写几个"
+    validations:
+      required: true
+
+  - type: input
+    id: brand
+    attributes:
+      label: "品牌 / 机型"
+      placeholder: "例如 vivo、华为、苹果、OPPO、小米、荣耀……"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: "系统版本 / 年份"
+      placeholder: "例如 OriginOS 3、HarmonyOS 4、iOS 17、2023 年"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: "铃声类型"
+      options:
+        - "来电铃声"
+        - "闹钟铃声"
+        - "通知 / 提示音"
+        - "不确定"
+    validations:
+      required: true
+
+  - type: textarea
+    id: lead
+    attributes:
+      label: "热度线索 / 来源"
+      description: "在哪里看到的（抖音视频、B 站、帖子、系统界面……），能贴链接或说明大致播放量 / 评论更好"
+      placeholder: |
+        来源：抖音 https://...
+        或：系统设置 → 声音与振动 → 来电铃声 里默认选中的那首
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: "其他补充"
+      description: "录音片段、截图、歌词 / 旋律描述等"
+    validations:
+      required: false

@@ -1,0 +1,74 @@
+name: "🐞 Bug 反馈"
+description: "程序打不开、试听没声音、页面显示异常、打包/安装问题等"
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先搜索是否已有相同 Issue。
+        **请不要上传铃声音频、合集压缩包或含个人隐私的截图。**
+
+  - type: dropdown
+    id: channel
+    attributes:
+      label: "使用的版本"
+      options:
+        - "安装版 RingtoneArchiveSetup.exe"
+        - "绿色版 RingtoneArchive-v1.0.0-win64.zip"
+        - "源码运行（python tools/...）"
+        - "其他 / 不确定"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: "系统版本"
+      placeholder: "例如 Windows 11 23H2 x64"
+    validations:
+      required: true
+
+  - type: input
+    id: browser
+    attributes:
+      label: "浏览器 / 应用窗口"
+      placeholder: "例如 WebView2 应用窗口 / Chrome / Edge"
+    validations:
+      required: false
+
+  - type: textarea
+    id: what
+    attributes:
+      label: "问题描述"
+      description: "发生了什么？你期望发生什么？"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "复现步骤"
+      placeholder: |
+        1. 打开 ...
+        2. 点击 ...
+        3. 看到 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diag
+    attributes:
+      label: "诊断报告（可选，但很有帮助）"
+      description: "托盘右键「导出诊断报告…」或运行 `RingtoneArchive.exe diag`，把生成的 `catalog_diag_*.txt` 内容贴在这里（只读采集版本、端口、格式支持、统计等；贴之前请自行检查并去掉不想公开的本机路径）。"
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: "其他补充"
+      description: "截图、报错信息等"
+    validations:
+      required: false
