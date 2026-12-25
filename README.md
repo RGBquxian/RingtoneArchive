@@ -10,7 +10,7 @@
 >
 > **非官方声明**：本项目是个人 / 社区的非官方整理工具，与任何手机品牌方均无隶属、合作或授权关系；仓库不含铃声音频、品牌官方 Logo / 宣传图 / 产品图（封面为原创声波模板 + 文字），品牌与系统名称仅作分类识别之用。详见根目录 [`NOTICE.md`](NOTICE.md)。
 >
-> **致谢**：合集整理与更新 —— 酷安 [@噫嘻嘻嘻嘻](https://www.coolapk.com/u/745781)（原帖：[寻找铃声？就看这个](https://www.coolapk.com/feed/43677380?s=NWQ1NWE3MDYzNTBlZmVnNmIyZTc4NGZ6a1675)）；工具开发与维护 —— GitHub [@RGBquxian](https://github.com/RGBquxian)。
+> **致谢**：合集整理与更新 —— 酷安 [@噫嘻嘻嘻嘻](https://www.coolapk.com/u/745781)（原帖：[寻找铃声？就看这个](https://www.coolapk.com/feed/43677380?s=NWQ1NWE3MDYzNTBlZmVnNmIyZTc4NGZ6a1675)）；工具开发与维护 —— GitHub [@RGBquxian](https://github.com/RGBquxian)。界面截图经整理者同意展示包名与铃声文件名。
 >
 > **仓库内容**：公开 `tools/`（Python 工具与脚本）、`templates/`（前端模板）、`README.md` / `NOTICE.md` / `CHANGELOG.md` / `LICENSE`（MIT）；`index/`（生成的目录页与数据）、`dist/`（绿色版 / 安装包）与 `.workbuddy/`（本地开发记录）不入库，可运行产物见 [Releases](https://github.com/RGBquxian/RingtoneArchive/releases)。
 纯静态前端（单文件 `index/catalog.html` + 数据 `index/catalog_data.js`），配合一个 Python 标准库写的本地服务按需从 zip 解压音频试听；不依赖任何 CDN 或第三方包。老式手机铃声（MIDI / iMelody / MXMF / SMAF MMF）由内置合成器转为 WAV；amr / wma / aiff / ape / qcp 等由可选的 ffmpeg 管道转码为 MP3（未安装 ffmpeg 时自动回退，其余格式仍可试听；**第 30 项起打包版不再自带 ffmpeg**，需要时把 `ffmpeg.exe` 放到可选组件目录即可，见下文「第 30 项：ffmpeg 移出主包（可选组件）」）。
