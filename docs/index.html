@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>系统铃声档案馆 · RingtoneArchive</title>
+<meta name="description" content="系统铃声档案馆（RingtoneArchive）：把上千个系统铃声压缩包整理成可检索、免解压试听的离线目录，并打包成 Windows 桌面工具。非官方整理，不含音频。">
+<meta property="og:title" content="系统铃声档案馆 · RingtoneArchive">
+<meta property="og:description" content="非官方系统铃声合集目录与试听工具：离线目录页、免解压试听、原创封面与热门榜单（Windows，不含音频）。">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://rgbquxian.github.io/RingtoneArchive/social_preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231b2a3a'/%3E%3Cg fill='%23e8edf2'%3E%3Crect x='12' y='26' width='5' height='12' rx='2.5'/%3E%3Crect x='21' y='18' width='5' height='28' rx='2.5'/%3E%3Crect x='30' y='10' width='5' height='44' rx='2.5'/%3E%3Crect x='39' y='20' width='5' height='24' rx='2.5'/%3E%3Crect x='48' y='28' width='5' height='8' rx='2.5'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f4f1ea;
+    --bg-2: #ece7dc;
+    --card: #fffdf9;
+    --ink: #1f2a33;
+    --ink-2: #4a5763;
+    --ink-3: #7a8794;
+    --line: #dcd5c7;
+    --line-2: #e9e3d7;
+    --accent: #2f6f4f;
+    --accent-2: #3f8a63;
+    --accent-ink: #ffffff;
+    --accent-soft: #e3efe7;
+    --warm: #b4692f;
+    --shadow: 0 1px 2px rgba(31,42,51,.05), 0 8px 24px rgba(31,42,51,.07);
+    --radius: 16px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12171c;
+      --bg-2: #171e25;
+      --card: #1a222a;
+      --ink: #e6e9ec;
+      --ink-2: #a9b4be;
+      --ink-3: #76828e;
+      --line: #2a343e;
+      --line-2: #222c35;
+      --accent: #5fbf8c;
+      --accent-2: #7dd3a4;
+      --accent-ink: #0d1418;
+      --accent-soft: #1e3328;
+      --warm: #d99a63;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 30px rgba(0,0,0,.35);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.7 "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 0 24px; }
+
+  /* top bar */
+  .topbar {
+    position: sticky; top: 0; z-index: 10;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line-2);
+  }
+  .topbar .wrap { display: flex; align-items: center; gap: 14px; height: 56px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .02em; }
+  .brand svg { width: 26px; height: 26px; flex: none; }
+  .brand span { font-size: 15px; }
+  .topnav { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; }
+  .topnav a {
+    color: var(--ink-2); font-size: 13.5px; padding: 6px 10px; border-radius: 8px;
+  }
+  .topnav a:hover { background: var(--line-2); text-decoration: none; color: var(--ink); }
+
+  /* hero */
+  .hero { padding: 64px 0 40px; }
+  .hero-grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 40px; align-items: center; }
+  .kicker {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12.5px; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--accent); font-weight: 700; margin-bottom: 14px;
+  }
+  .kicker::before { content: ""; width: 22px; height: 2px; background: var(--accent); border-radius: 2px; }
+  h1 { font-size: clamp(30px, 4.2vw, 44px); line-height: 1.18; margin: 0 0 18px; letter-spacing: -.01em; }
+  h1 em { font-style: normal; color: var(--accent); }
+  .lead { font-size: 17.5px; color: var(--ink-2); margin: 0 0 26px; max-width: 46ch; }
+  .cta-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 12px 20px; border-radius: 12px; font-weight: 650; font-size: 15px;
+    border: 1px solid transparent; cursor: pointer;
+  }
+  .btn-primary { background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow); }
+  .btn-primary:hover { background: var(--accent-2); text-decoration: none; }
+  .btn-ghost { border-color: var(--line); color: var(--ink); background: var(--card); }
+  .btn-ghost:hover { border-color: var(--ink-3); text-decoration: none; }
+  .hero-note { font-size: 13px; color: var(--ink-3); margin-top: 14px; }
+  .hero-note b { color: var(--ink-2); font-weight: 600; }
+
+  /* hero visual: waveform card */
+  .hero-card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 20px;
+    padding: 22px 22px 18px; box-shadow: var(--shadow);
+  }
+  .hero-card .tagline {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 11px; letter-spacing: .16em; color: var(--ink-3); text-transform: uppercase;
+  }
+  .pill {
+    display: inline-block; padding: 2px 9px; border-radius: 999px;
+    border: 1px solid var(--line); font-size: 11px; letter-spacing: .04em;
+    color: var(--ink-2); text-transform: none;
+  }
+  .wave { display: flex; align-items: center; gap: 5px; height: 96px; margin: 16px 0 14px; }
+  .wave i {
+    display: block; width: 5px; border-radius: 3px; background: var(--accent);
+    opacity: .82;
+  }
+  .hero-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .hero-stats div { border-top: 1px solid var(--line-2); padding-top: 10px; }
+  .hero-stats b { display: block; font-size: 20px; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+  .hero-stats small { color: var(--ink-3); font-size: 12px; }
+
+  /* section shell */
+  section { padding: 34px 0; }
+  .sec-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 18px; }
+  .sec-head h2 { font-size: 24px; margin: 0; letter-spacing: -.01em; }
+  .sec-head .hint { color: var(--ink-3); font-size: 13.5px; }
+
+  .stats-band {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px;
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 18px; box-shadow: var(--shadow);
+  }
+  .stats-band div { text-align: center; padding: 4px 6px; }
+  .stats-band b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  .stats-band small { color: var(--ink-3); font-size: 12.5px; }
+  .stats-band div + div { border-left: 1px solid var(--line-2); }
+
+  /* features */
+  .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .feature {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 18px 18px 16px; box-shadow: var(--shadow);
+  }
+  .feature .ico {
+    width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft);
+    display: grid; place-items: center; color: var(--accent); margin-bottom: 12px;
+  }
+  .feature .ico svg { width: 19px; height: 19px; }
+  .feature h3 { font-size: 16px; margin: 0 0 6px; }
+  .feature p { margin: 0; color: var(--ink-2); font-size: 14px; }
+
+  /* screenshot */
+  .shot {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 10px; box-shadow: var(--shadow);
+  }
+  .shot img { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line-2); }
+  .shot figcaption { font-size: 12.5px; color: var(--ink-3); padding: 9px 6px 2px; }
+
+  /* download */
+  .download { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .dl-card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 20px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px;
+  }
+  .dl-card.primary { border-color: var(--accent); }
+  .dl-card h3 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  .dl-card .meta { font-size: 13px; color: var(--ink-3); }
+  .dl-card ul { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 14px; }
+  .dl-card ul li { margin: 3px 0; }
+  .dl-card .btn { align-self: flex-start; margin-top: auto; }
+  .dl-foot { margin-top: 12px; font-size: 13px; color: var(--ink-3); }
+  .dl-foot code { font-size: 12px; background: var(--line-2); padding: 1px 6px; border-radius: 5px; }
+
+  /* steps */
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; counter-reset: step; }
+  .step {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 18px; box-shadow: var(--shadow); position: relative;
+  }
+  .step::before {
+    counter-increment: step; content: counter(step);
+    display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px;
+    background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 13px; margin-bottom: 10px;
+  }
+  .step h3 { font-size: 15px; margin: 0 0 5px; }
+  .step p { margin: 0; font-size: 14px; color: var(--ink-2); }
+
+  /* charts table */
+  .chart-wrap {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    overflow: hidden; box-shadow: var(--shadow);
+  }
+  table.chart { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.chart th {
+    text-align: left; font-size: 12px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--ink-3); font-weight: 600; padding: 12px 16px; border-bottom: 1px solid var(--line-2);
+  }
+  table.chart td { padding: 10px 16px; border-bottom: 1px solid var(--line-2); vertical-align: middle; }
+  table.chart td:nth-child(2) { max-width: 380px; }
+  table.chart tr:last-child td { border-bottom: 0; }
+  table.chart .num { font-variant-numeric: tabular-nums; color: var(--ink-3); width: 44px; }
+  table.chart .name { font-weight: 650; }
+  table.chart .sub { display: block; font-weight: 400; color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  table.chart .brand { color: var(--ink-2); white-space: nowrap; }
+  .heat { display: flex; align-items: center; gap: 8px; min-width: 120px; }
+  .heat .bar { flex: 1; height: 6px; border-radius: 3px; background: var(--line-2); overflow: hidden; }
+  .heat .bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+  .heat b { font-variant-numeric: tabular-nums; font-size: 13px; width: 26px; text-align: right; }
+  .chart-note { font-size: 12.5px; color: var(--ink-3); margin-top: 10px; }
+
+  /* covers strip */
+  .covers { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  .covers figure { margin: 0; }
+  .covers img { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line-2); }
+  .covers figcaption { font-size: 11.5px; color: var(--ink-3); margin-top: 5px; text-align: center; }
+
+  /* notice + footer */
+  .notice {
+    background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 18px 20px; font-size: 14px; color: var(--ink-2);
+  }
+  .notice b { color: var(--ink); }
+  footer { padding: 30px 0 46px; color: var(--ink-3); font-size: 13px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 18px; justify-content: space-between; }
+  footer a { color: var(--ink-2); }
+
+  @media (max-width: 900px) {
+    .hero-grid { grid-template-columns: 1fr; gap: 26px; }
+    .features { grid-template-columns: repeat(2, 1fr); }
+    .stats-band { grid-template-columns: repeat(3, 1fr); row-gap: 14px; }
+    .stats-band div:nth-child(4) { border-left: 0; }
+    .covers { grid-template-columns: repeat(4, 1fr); }
+    .topnav a { padding: 5px 7px; font-size: 12.5px; }
+  }
+  @media (max-width: 620px) {
+    .wrap { padding: 0 16px; }
+    .hero { padding: 40px 0 26px; }
+    .features, .download, .steps { grid-template-columns: 1fr; }
+    .stats-band { grid-template-columns: repeat(2, 1fr); }
+    .stats-band div:nth-child(odd) { border-left: 0; }
+    .stats-band div:nth-child(4) { border-left: 1px solid var(--line-2); }
+    .covers { grid-template-columns: repeat(3, 1fr); }
+    .topnav { display: none; }
+    table.chart th:nth-child(3), table.chart td:nth-child(3) { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap">
+    <div class="brand">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1b2a3a"/><g fill="#e8edf2"><rect x="12" y="26" width="5" height="12" rx="2.5"/><rect x="21" y="18" width="5" height="28" rx="2.5"/><rect x="30" y="10" width="5" height="44" rx="2.5"/><rect x="39" y="20" width="5" height="24" rx="2.5"/><rect x="48" y="28" width="5" height="8" rx="2.5"/></g></svg>
+      <span>系统铃声档案馆</span>
+    </div>
+    <nav class="topnav" aria-label="页面导航">
+      <a href="#features">功能</a>
+      <a href="#preview">界面</a>
+      <a href="#charts">热门榜单</a>
+      <a href="#download">下载</a>
+      <a href="#notice">声明</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+
+    <!-- HERO -->
+    <section class="hero">
+      <div class="hero-grid">
+        <div>
+          <div class="kicker">RingtoneArchive · 非官方整理</div>
+          <h1>把上千个系统铃声包，<br>整理成<em>可检索的离线档案馆</em></h1>
+          <p class="lead">1,103 个整包 · 130,107 条音频。免解压直接试听，按品牌、年份、类型检索，带原创封面与热门榜单——一个只在本机运行的 Windows 桌面工具，<b>不含任何音频</b>。</p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/RGBquxian/RingtoneArchive/releases/latest">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
+              下载 v1.0.0
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/RGBquxian/RingtoneArchive">查看源码</a>
+          </div>
+          <p class="hero-note"><b>Windows 10 / 11 x64</b> · MIT 许可 · <b>不含音频</b>，只读取你本机的铃声合集目录</p>
+        </div>
+
+        <div class="hero-card" aria-hidden="true">
+          <div class="tagline"><span>Now playing</span><span class="pill">NON-OFFICIAL ARCHIVE</span></div>
+          <div class="wave" id="wave"></div>
+          <div class="hero-stats">
+            <div><b>1,103</b><small>整包</small></div>
+            <div><b>130,107</b><small>音频</small></div>
+            <div><b>140</b><small>品牌</small></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STATS -->
+    <section aria-label="关键数据">
+      <div class="stats-band">
+        <div><b>1,103</b><small>整包</small></div>
+        <div><b>585</b><small>子包</small></div>
+        <div><b>130,107</b><small>条音频</small></div>
+        <div><b>25</b><small>榜单曲目</small></div>
+        <div><b>240</b><small>原创封面</small></div>
+      </div>
+    </section>
+
+    <!-- FEATURES -->
+    <section id="features">
+      <div class="sec-head">
+        <h2>它能做什么</h2>
+        <span class="hint">纯标准库 Python + 零框架前端</span>
+      </div>
+      <div class="features">
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></div>
+          <h3>离线目录 + 拼音搜索</h3>
+          <p>13 万条音频的目录页，支持中文拼音全拼 / 首字母与「品牌:华为 年份:2015」组合筛选，刷新保留、链接可分享。</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v-2a8 8 0 0116 0v2"/><rect x="2" y="12" width="5" height="7" rx="2"/><rect x="17" y="12" width="5" height="7" rx="2"/><path d="M20 19a3 3 0 01-3 3h-3"/></svg></div>
+          <h3>免解压试听</h3>
+          <p>直接从 zip 里取音频播放；老式 MIDI / iMelody / MMF 由内置合成器转 WAV，amr / wma 等走可选 ffmpeg 转码。</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 4 4-7 5 5"/><path d="M3 21h18"/></svg></div>
+          <h3>热门铃声榜</h3>
+          <p>25 首经典铃声 / 121 个版本 / 12 个品牌：总榜、品牌榜、类型榜、我的常听；热度 = 编辑热度 75% + 合集覆盖 25%。</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M8 4v5"/></svg></div>
+          <h3>原创封面</h3>
+          <p>240 张统一模板封面（中性渐变 + 声波柱 + 纯文字名），不使用任何品牌官方 Logo 或宣传图。</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/><path d="M9 12l2 2 4-4"/></svg></div>
+          <h3>桌面端交付</h3>
+          <p>PyInstaller 打包 + Inno Setup 安装包，34 项自动化冒烟测试，GitHub Actions CI 双端校验，支持 GitHub Releases 自动更新。</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg></div>
+          <h3>局域网 / 手机访问</h3>
+          <p>同一 Wi-Fi 下手机扫码打开目录页，只做浏览与试听；纯标准库生成二维码，不依赖第三方包。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCREENSHOT -->
+    <section id="preview">
+      <div class="sec-head">
+        <h2>界面</h2>
+        <span class="hint">桌面端目录页（v2 示意，界面以实际版本为准）</span>
+      </div>
+      <figure class="shot">
+        <img src="desk_v2.png" alt="系统铃声档案馆桌面端界面示意：左侧导航、顶部搜索、卡片式目录列表" loading="lazy">
+        <figcaption>桌面端目录页：左侧导航与筛选，顶部搜索，卡片式列表；每个整包都有试听与文件浏览入口。</figcaption>
+      </figure>
+    </section>
+
+    <!-- CHARTS -->
+    <section id="charts">
+      <div class="sec-head">
+        <h2>热门铃声榜 · 总榜前 8</h2>
+        <span class="hint">本地参考榜，不是全网播放量统计</span>
+      </div>
+      <div class="chart-wrap">
+        <table class="chart">
+          <thead>
+            <tr><th>#</th><th>铃声</th><th>品牌</th><th>热度</th></tr>
+          </thead>
+          <tbody id="chart-rows">
+            <tr><td class="num">1</td><td class="name">Over the Horizon<span class="sub">三星品牌主题曲 · 16 个年度版本</span></td><td class="brand">三星</td><td><div class="heat"><div class="bar"><i style="width:96%"></i></div><b>96</b></div></td></tr>
+            <tr><td class="num">2</td><td class="name">Nokia Tune<span class="sub">诺基亚经典铃声 · 6 个版本</span></td><td class="brand">诺基亚</td><td><div class="heat"><div class="bar"><i style="width:90%"></i></div><b>90</b></div></td></tr>
+            <tr><td class="num">3</td><td class="name">倒影<span class="sub">Reflection · 5 个版本</span></td><td class="brand">苹果</td><td><div class="heat"><div class="bar"><i style="width:81%"></i></div><b>81</b></div></td></tr>
+            <tr><td class="num">4</td><td class="name">马林巴琴<span class="sub">Marimba · 5 个版本</span></td><td class="brand">苹果</td><td><div class="heat"><div class="bar"><i style="width:80%"></i></div><b>80</b></div></td></tr>
+            <tr><td class="num">5</td><td class="name">梦想成真<span class="sub">Dream It Possible · 4 个版本</span></td><td class="brand">华为</td><td><div class="heat"><div class="bar"><i style="width:79%"></i></div><b>79</b></div></td></tr>
+            <tr><td class="num">6</td><td class="name">华为之声<span class="sub">Huawei Tune · 5 个版本</span></td><td class="brand">华为</td><td><div class="heat"><div class="bar"><i style="width:79%"></i></div><b>79</b></div></td></tr>
+            <tr><td class="num">7</td><td class="name">一加之声<span class="sub">OnePlus Tune · 5 个版本</span></td><td class="brand">一加</td><td><div class="heat"><div class="bar"><i style="width:79%"></i></div><b>79</b></div></td></tr>
+            <tr><td class="num">8</td><td class="name">小米之声<span class="sub">MI / Mi · 8 个版本</span></td><td class="brand">小米</td><td><div class="heat"><div class="bar"><i style="width:78%"></i></div><b>78</b></div></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="chart-note">共 25 首 · 121 个版本 · 12 个品牌 · 覆盖 153 个整包；热度 = 编辑热度 × 75% + 合集覆盖分 × 25% + 本机试听 / 收藏加成。完整榜单在应用内「热门榜单」查看。</p>
+    </section>
+
+    <!-- COVERS -->
+    <section id="covers">
+      <div class="sec-head">
+        <h2>原创封面</h2>
+        <span class="hint">统一模板 · 非官方 · 仅供识别</span>
+      </div>
+      <div class="covers">
+        <figure><img src="site/assets/covers/family-ios.webp" alt="iOS 封面" loading="lazy"><figcaption>iOS</figcaption></figure>
+        <figure><img src="site/assets/covers/family-harmonyos.webp" alt="HarmonyOS 封面" loading="lazy"><figcaption>HarmonyOS</figcaption></figure>
+        <figure><img src="site/assets/covers/family-coloros.webp" alt="ColorOS 封面" loading="lazy"><figcaption>ColorOS</figcaption></figure>
+        <figure><img src="site/assets/covers/family-hyperos.webp" alt="HyperOS 封面" loading="lazy"><figcaption>HyperOS</figcaption></figure>
+        <figure><img src="site/assets/covers/family-originos.webp" alt="OriginOS 封面" loading="lazy"><figcaption>OriginOS</figcaption></figure>
+        <figure><img src="site/assets/covers/family-flyme.webp" alt="Flyme 封面" loading="lazy"><figcaption>Flyme</figcaption></figure>
+      </div>
+      <p class="chart-note">封面为统一原创模板：6 组中性低饱和渐变 + 22 根声波柱 + 纯文字名，共 240 张；不使用任何品牌官方 Logo、宣传图或产品图。</p>
+    </section>
+
+    <!-- DOWNLOAD -->
+    <section id="download">
+      <div class="sec-head">
+        <h2>下载</h2>
+        <span class="hint">Windows 10 / 11 x64 · 免费 · MIT</span>
+      </div>
+      <div class="download">
+        <div class="dl-card primary">
+          <h3>安装版 <span class="pill">推荐</span></h3>
+          <div class="meta">RingtoneArchiveSetup.exe · 22.6 MB</div>
+          <ul>
+            <li>按当前用户安装，不需要管理员权限</li>
+            <li>带开始菜单快捷方式与卸载程序</li>
+            <li>自动检查 GitHub Releases 更新</li>
+          </ul>
+          <a class="btn btn-primary" href="https://github.com/RGBquxian/RingtoneArchive/releases/download/v1.0.0/RingtoneArchiveSetup.exe">下载安装版</a>
+        </div>
+        <div class="dl-card">
+          <h3>绿色版</h3>
+          <div class="meta">RingtoneArchive-v1.0.0-win64.zip · 32.5 MB</div>
+          <ul>
+            <li>解压即用，不写注册表</li>
+            <li>适合便携 / U 盘使用</li>
+            <li>与安装版功能完全一致</li>
+          </ul>
+          <a class="btn btn-ghost" href="https://github.com/RGBquxian/RingtoneArchive/releases/download/v1.0.0/RingtoneArchive-v1.0.0-win64.zip">下载绿色版</a>
+        </div>
+      </div>
+      <p class="dl-foot">校验：每个文件都有对应的 <code>.sha256</code>（<code>&lt;hash&gt;  &lt;文件名&gt;</code>）。程序<b>不含任何铃声音频</b>，首次运行需指向你本机的铃声合集目录。详见 <a href="https://github.com/RGBquxian/RingtoneArchive/releases/tag/v1.0.0">Release v1.0.0</a>。</p>
+    </section>
+
+    <!-- STEPS -->
+    <section>
+      <div class="sec-head">
+        <h2>三步开始</h2>
+      </div>
+      <div class="steps">
+        <div class="step">
+          <h3>下载并安装</h3>
+          <p>运行安装包（或解压绿色版），启动后托盘出现图标，自动拉起本地服务。</p>
+        </div>
+        <div class="step">
+          <h3>指向你的铃声合集</h3>
+          <p>在托盘菜单或页面服务面板选择包含各品牌子文件夹的素材库目录；目录页会按索引识别所有压缩包。</p>
+        </div>
+        <div class="step">
+          <h3>浏览 · 试听 · 收藏</h3>
+          <p>搜索、筛选、试听、加入队列、收藏、打标签；也可以扫码让手机在同一 Wi-Fi 下浏览。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- NOTICE -->
+    <section id="notice">
+      <div class="notice">
+        <b>非官方声明</b>：本项目是个人 / 社区维护的非官方整理与浏览工具，与 Apple、华为、小米、OPPO、vivo、荣耀、三星、魅族、一加、摩托罗拉、诺基亚、索尼、联想、谷歌、微软等任何手机厂商或品牌方均无隶属、合作、赞助或授权关系。本仓库不包含、不分发任何铃声音频文件；不包含任何品牌官方 Logo、官方宣传图或产品图；界面与封面中的品牌 / 系统名称仅以纯文字形式作分类与识别之用。详见 <a href="https://github.com/RGBquxian/RingtoneArchive/blob/main/NOTICE.md">NOTICE.md</a>。
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>系统铃声档案馆（RingtoneArchive）· 非官方整理 · MIT 许可</span>
+    <span>
+      <a href="https://github.com/RGBquxian/RingtoneArchive">GitHub</a> ·
+      <a href="https://github.com/RGBquxian/RingtoneArchive/releases">Releases</a> ·
+      <a href="https://github.com/RGBquxian/RingtoneArchive/issues/new/choose">反馈</a>
+    </span>
+  </div>
+</footer>
+
+<script>
+  // 声波柱：按固定种子生成，保证每次一样
+  (function () {
+    var el = document.getElementById('wave');
+    if (!el) return;
+    var n = 22, seed = 20261225;
+    function rnd() { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; }
+    for (var i = 0; i < n; i++) {
+      var h = 18 + Math.round(Math.pow(rnd(), 1.4) * 70);
+      var b = document.createElement('i');
+      b.style.height = h + '%';
+      b.style.opacity = (0.45 + rnd() * 0.5).toFixed(2);
+      el.appendChild(b);
+    }
+  })();
+</script>
+</body>
+</html>
