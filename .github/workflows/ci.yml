@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装 Node（仅用于 node --check）
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: 仓库自检（Python 编译 / JSON / 必需文件）
+        run: python tools/ci_check.py
+
+      - name: 前端脚本语法检查
+        run: node --check templates/catalog.js
