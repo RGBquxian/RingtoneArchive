@@ -59,6 +59,7 @@ def check_inputs(need_pyinstaller=True):
               os.path.join(TOOLS, "catalog_tray.py"), os.path.join(TOOLS, "catalog_qr.py"),
               os.path.join(TOOLS, "catalog_library.py"), os.path.join(TOOLS, "catalog_diag.py"),
               os.path.join(TOOLS, "catalog_synth.py"), os.path.join(TOOLS, "app_window.py"),
+              os.path.join(TOOLS, "catalog_ffmpeg.py"),
               os.path.join(TOOLS, "catalog_paths.py"),
               os.path.join(TOOLS, "webview2", "WebView2Loader.dll"), os.path.join(INDEX, "catalog.html"),
               os.path.join(INDEX, "catalog_data.js"), os.path.join(INDEX, "files")):
@@ -145,6 +146,7 @@ def build():
             "--hidden-import", "catalog_diag",
             "--hidden-import", "catalog_paths",
             "--hidden-import", "app_window",
+            "--hidden-import", "catalog_ffmpeg",
             "--exclude-module", "tkinter",
             "--exclude-module", "unittest",
             "--exclude-module", "xmlrpc",
