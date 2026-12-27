@@ -4,15 +4,17 @@
 
 本地系统铃声合集（1,103 个整包 / 585 个子包 / 130,107 条音频；第 32 项合并近重复后，合并前为 1,110 包 / 131,255 条）的**离线目录页、文件浏览与试听工具**。
 
+> **关于**：生活里用过的手机铃声，有时会成为一段回忆的标记。这个项目想把这些被用过的声音整理、留存下来——当熟悉的旋律再次响起，愿它还能带你回到那一刻。
+
 > **项目主页**：[https://rgbquxian.github.io/RingtoneArchive/](https://rgbquxian.github.io/RingtoneArchive/)（GitHub Pages 落地页：功能介绍、界面截图、热门榜单与下载入口）
 >
-> **使用前提**：本工具**不自带任何铃声音频**——仓库与安装包里只有工具和目录索引。想听到声音，你需要自备一份本机铃声合集压缩包目录（默认 `D:\铃声音效合集`，里面按品牌分文件夹放 zip），并在程序里把「素材库目录」指向它（页面服务面板 / 托盘右键「选择素材库目录…」/ `RingtoneArchive.exe library "你的目录"`）。没有这份素材也能打开目录页浏览、搜索、看封面与榜单，但**试听会提示去设置素材库目录**。
+> **使用前提**　源码和安装包均不附带铃声音频。发布包包含已生成的目录，离线也能浏览、搜索、看封面与榜单。试听和原包校验需要自备与索引相符的 ZIP 素材库，保留各品牌子目录和包名。纯源码首次运行请先完成下面的初始化。
 >
 > **非官方声明**：本项目是个人 / 社区的非官方整理工具，与任何手机品牌方均无隶属、合作或授权关系；仓库不含铃声音频、品牌官方 Logo / 宣传图 / 产品图（封面为原创声波模板 + 文字），品牌与系统名称仅作分类识别之用。详见根目录 [`NOTICE.md`](NOTICE.md)。
 >
 > **致谢**：合集整理与更新 —— 酷安 [@噫嘻嘻嘻嘻](https://www.coolapk.com/u/745781)（原帖：[寻找铃声？就看这个](https://www.coolapk.com/feed/43677380?s=NWQ1NWE3MDYzNTBlZmVnNmIyZTc4NGZ6a1675)）；工具开发与维护 —— GitHub [@RGBquxian](https://github.com/RGBquxian)。界面截图经整理者同意展示包名与铃声文件名。
 >
-> **仓库内容**：公开 `tools/`（Python 工具与脚本）、`templates/`（前端模板）、`README.md` / `NOTICE.md` / `CHANGELOG.md` / `LICENSE`（MIT）；`index/`（生成的目录页与数据）、`dist/`（绿色版 / 安装包）与 `.workbuddy/`（本地开发记录）不入库，可运行产物见 [Releases](https://github.com/RGBquxian/RingtoneArchive/releases)。
+> **仓库内容**：公开 `tests/`、`tools/`（Python 工具与脚本）、`templates/`（前端模板）、`README.md` / `NOTICE.md` / `CHANGELOG.md` / `LICENSE`（MIT）；`index/`（本机索引、补充表和目录产物）、`dist/`（绿色版 / 安装包）与 `.workbuddy/`（本地开发记录）不入库，可运行产物见 [Releases](https://github.com/RGBquxian/RingtoneArchive/releases)。
 纯静态前端（单文件 `index/catalog.html` + 数据 `index/catalog_data.js`），配合一个 Python 标准库写的本地服务按需从 zip 解压音频试听；不依赖任何 CDN 或第三方包。老式手机铃声（MIDI / iMelody / MXMF / SMAF MMF）由内置合成器转为 WAV；amr / wma / aiff / ape / qcp 等由可选的 ffmpeg 管道转码为 MP3（未安装 ffmpeg 时自动回退，其余格式仍可试听；**第 30 项起打包版不再自带 ffmpeg**，需要时把 `ffmpeg.exe` 放到可选组件目录即可，见下文「第 30 项：ffmpeg 移出主包（可选组件）」）。
 
 ![桌面端界面示意](docs/desk_v2.png)
@@ -20,6 +22,52 @@
 ---
 
 ## 快速开始
+
+### 换电脑或首次从源码运行
+
+在项目根目录打开 PowerShell。生成与校验目录、启动服务只需要 Python 3.10+ 标准库。请把示例里的素材库路径替换为自己的目录。
+
+**已有本机索引**　把原项目的 `index/` 复制到新项目根目录，保留 `index.json` 和 `files.jsonl`。前者保存包号、相对路径和统计，后者保存逐条文件记录。两份文件足以构建基础目录。要保留原有拆包、年份、封面和榜单，请一起带上同一版本的补充数据。移动 ZIP 库时保留相对目录结构，无须安装或连接另一个工作区。
+
+```powershell
+$library = "E:\我的素材库"
+python tools/build_catalog.py --source-root $library
+python tools/validate_catalog.py --source-root $library
+python tools/catalog_service.py start --source-root $library
+# 按启动输出打开实际地址，使用完毕后停止
+python tools/catalog_service.py stop
+```
+
+**只有源码和自己的 ZIP**　把原包按 `品牌\包名.zip` 放在素材库内。新库请选一个空的索引目录，后续命令都指向同一个目录。下例用 PowerShell 参数数组传递两个路径。
+
+```powershell
+$catalogArgs = @("--index-dir", ".\my-index", "--source-root", "E:\我的素材库")
+python tools/build_index.py @catalogArgs
+python tools/build_catalog.py @catalogArgs
+python tools/validate_catalog.py @catalogArgs
+python tools/catalog_service.py start @catalogArgs
+python tools/catalog_service.py status
+python tools/catalog_service.py stop
+```
+
+**只想运行测试**　运行 `python -m unittest discover tests -p test_portability.py -v`。测试在临时目录中用合成信号创建 ZIP，依次重扫、构建、校验、启动服务、读取页面和试听，再停止并清理。无需预先准备任何个人数据。
+
+**只有索引、没有 ZIP**　可以用 `python tools/build_catalog.py` 构建并浏览目录。缺少对应 ZIP 时，试听不可用，含 ZIP 抽检的校验会报告缺失。请勿在空目录中重建已有收藏所依赖的编号。
+
+### 目录选择与稳定编号
+
+| 项目 | 取值顺序 |
+| --- | --- |
+| 索引目录 | `--index-dir` → `RINGTONE_INDEX_DIR` → 站点根目录下的 `index/` |
+| ZIP 素材库 | `--source-root` → `RINGTONE_SOURCE_ROOT` → 个人 `library.json` → 所选索引的 `meta.source_root` → 兼容默认值 `D:\铃声音效合集` |
+| 状态、日志、个人设置 | 源码运行用项目 `.workbuddy/`，打包版用 `%LOCALAPPDATA%\RingtoneArchive\` |
+
+- 统一入口在 `tools/catalog_paths.py`。相对路径在启动命令所在目录解析，子进程接收绝对路径。临时路径不会写入 `library.json`。要永久设置，可在停止指定了临时路径的服务后执行 `python tools/catalog_service.py library "E:\我的素材库"`。
+- 源码运行时优先使用 `index.json`，打包运行时优先使用 `embed_index.json`，首选文件缺失时可回退到另一份。构建要用原始输入。`build_exe.py` 只在临时目录生成运行时副本，原始清单、个人配置、入库备份和报告不会进入站点资源包。
+- `build_index.py` 按 ZIP 相对路径匹配已有包号，删除留空，新增从历史最大号之后追加。当前保留 `p0006`、`p0670`、`p0783`、`p0807`、`p0906`、`p0910`、`p1005`，下一个新增为 `p1111`。移动整个库不改号，改包名或改相对路径将按新包处理。重扫既有库前请备份原始输入，并使用原索引目录。
+- 原始输入和生成物均保留在本机，遵循仓库的 `index/` 不提交约定。自选的索引目录请放在仓库外或加入本机排除清单。复制前可跳过 `import_reports/`，其中含本机路径和入库备份。
+
+### 已有目录时的日常启动
 
 ```bash
 # 1. 启动本地目录/试听服务（默认仅本机 127.0.0.1:8765）
@@ -78,7 +126,7 @@ python tools/serve_catalog.py            # 默认 127.0.0.1:8765；--host 0.0.0.
 - **校验**（三处入口一致，中文提示）：必须是完整绝对路径（相对路径会被拒绝，不会偷偷按当前目录解析）；目录必须存在且是文件夹；目录里必须能对照索引找到至少一个铃声包 zip（误选品牌子目录 / 空目录会被拒绝并说明）。错误文案：`请输入素材库目录。` / `请使用完整路径（例如 D:\铃声音效合集）：…` / `目录不存在：…` / `这不是一个文件夹：…` / `这个目录里没有找到索引中的铃声包（请选择包含各品牌子文件夹的素材库根目录）：…`。
 - **热生效**：服务每次处理 `/__status`、`/__audio`、`library_*` 请求都会对比 `library.json` 的 `(mtime, size)`，变化即重新加载并清空内存音频缓存；托盘 / 命令行 / 页面 / 手改 `library.json` 都无需重启服务。`/__status` 的 `root_rev` 随目录变化，页面把它拼进 `/__audio?...&v=<root_rev>`，避免浏览器拿旧素材库缓存过的 200 音频。
 - **不可用时的表现**：`/__status` 仍 200，`root_ok:false` + `root_error` 中文原因；页面顶部出现黄色横幅「素材库目录不可用 · 试听会失败」+ 原因 + 「设置素材库目录」按钮，顶栏状态灯变黄；目录页照常浏览，点试听会提示去设置素材库目录（重试按钮变成「设置素材库目录」）；`/__audio` 返回 409 JSON（不是 404，便于区分「目录不可用」与「文件缺失」）。托盘状态行显示「不可用（原因）」。恢复默认或改成有效目录后横幅自动收起。
-- 开发脚本（`validate_catalog.py` / `catalog_fp.py` / `import_package.py`）未显式传 `--source-root` 时也读 `library.json` 的自定义目录，没有配置则沿用默认 `D:\铃声音效合集`。
+- 命令行和环境变量指定的素材库在本次服务运行期间优先。使用临时路径时，网页、托盘和 `library` 命令会阻止永久切换。先停止服务，去掉临时参数或环境变量，再用持久设置。
 
 ### 一键诊断 / 反馈报告（第 23 项）
 
@@ -97,7 +145,7 @@ python tools/serve_catalog.py            # 默认 127.0.0.1:8765；--host 0.0.0.
 
 ## Windows 目录版 EXE（RingtoneArchive.exe，第 28 项起为 onedir）
 
-不想装 Python 时，可直接运行打包好的目录版程序 `dist\RingtoneArchive\RingtoneArchive.exe`（Windows 10/11 x64；`--windowed` 无控制台窗口，双击不弹黑色命令行窗口）。**第 28 项起不再是单文件**：PyInstaller `--onedir` 把运行文件平铺在同目录的 `_internal\` 里（2026-12-25 15:56 最终重编后整个 `RingtoneArchive\` 文件夹约 82.4 MB / 1,489 个文件，exe 本体 5.0 MB（5,204,120 B，SHA256 `22dd34ad…adee0`）；含 240 张封面与 25 首榜单数据；14:10 版为 80.6 MB / 1,247 个文件，第 30 项瘦身后为 80.7 MB / 1,254 个文件，第 28 项时含 ffmpeg 为 181.3 MB），启动时直接加载、**不再把上百 MB 解压到 `%TEMP%\_MEI*`**，冷启动从 7 秒级降到 1–3 秒。`RingtoneArchive.exe` 与 `_internal\` 必须放在一起（拷贝/移动时整个文件夹一起动）：
+不想装 Python 时，可直接运行打包好的目录版程序 `dist\RingtoneArchive\RingtoneArchive.exe`（Windows 10/11 x64；`--windowed` 无控制台窗口，双击不弹黑色命令行窗口）。**第 28 项起不再是单文件**：PyInstaller `--onedir` 把运行文件平铺在同目录的 `_internal\` 里（2026-12-25 15:56 最终重编后整个 `RingtoneArchive\` 文件夹约 82.4 MB / 1,489 个文件，exe 本体 5.0 MB（5,204,120 B，SHA256 `22dd34ad…adee0`）；含 240 张封面与 26 首榜单数据（124 个版本）；14:10 版为 80.6 MB / 1,247 个文件，第 30 项瘦身后为 80.7 MB / 1,254 个文件，第 28 项时含 ffmpeg 为 181.3 MB），启动时直接加载、**不再把上百 MB 解压到 `%TEMP%\_MEI*`**，冷启动从 7 秒级降到 1–3 秒。`RingtoneArchive.exe` 与 `_internal\` 必须放在一起（拷贝/移动时整个文件夹一起动）：
 
 ```powershell
 # 双击 exe（等价于无参数运行）：启动托盘图标（服务未运行会自动拉起）并打开 WebView2 应用窗口（第 27 项），全程无黑框
@@ -126,15 +174,15 @@ dist\RingtoneArchive\RingtoneArchive.exe --version
 - **受限环境自动兼容（第 27 项，本机实测发现）**：部分公司电脑 / 远程桌面 / 虚拟机 / 受作业对象限制的会话里，Chromium 的沙箱子进程（GPU、utility、renderer）会被系统拒绝（退出码 5），浏览器进程随后 `FATAL: GPU process isn't usable` 退出、页面永远空白。应用窗口的 `ProcessFailed` 回调会统计子进程退出（kind 6/4/1 且页面尚未加载成功，累计 ≥6；或浏览器进程 kind 0 退出）→ 判定为沙箱被拒 → 自动用 `--no-sandbox` 重建窗口重试一次（经官方环境变量 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 传给 Loader），并把结果记到 `<数据目录>\app_window_compat.json`，之后启动直接带这个参数、不再先失败一次；正常环境**不会**生成这个文件。应用窗口加载的是本机 `127.0.0.1` 的静态目录页（不访问外网、不执行外部脚本），这种环境下用 `--no-sandbox` 是安全且必要的。`--disable-gpu` / `--in-process-gpu` / `--use-angle=swiftshader` 等均无效，只有 `--no-sandbox` 有效（本机 2026-12-24 实测）。
 - **独立窗口（第 26 项，第 27 项的首选回退）**：应用窗口不可用时（`RINGTONE_WEBVIEW2=0`、WebView2 运行时缺失、初始化失败），默认动作与托盘「打开目录页」回退用 Chrome / Edge 的 **`--app` 模式**打开目录页——没有地址栏、标签页栏的独立窗口，有自己单独的**任务栏按钮**，窗口标题是页面标题「系统铃声合集 · 目录浏览」；沿用默认浏览器的配置与 localStorage 数据（收藏 / 标签 / 主题 / 播放队列都在，不另起一套），不改页面、不改 `index/`、不改数据存储位置。查找顺序：`RINGTONE_BROWSER`（`chrome` / `edge` / 浏览器 exe 完整路径 / `default` = 不用 --app，强制系统默认浏览器）→ 系统默认浏览器类型 → Chrome → Edge，每种先查常见安装目录（Program Files / Program Files (x86) / LOCALAPPDATA）再查 `App Paths` 注册表；都找不到 Chromium 时回退系统默认浏览器（`webbrowser.open` / `os.startfile`）。环境变量：`RINGTONE_APP_WINDOW=0` 禁用 --app 窗口（回到系统默认浏览器）；`RINGTONE_NO_BROWSER=1` 仍只打印地址不打开任何窗口。本机 2026-12-24 实测：Chrome 窗口约 1.0s 出现、Edge 约 1–2.5s，窗口 1050×999；窗口关闭只关这个窗口，托盘与服务继续在跑；这是第 27 项（WebView2 应用窗口）完成前的过渡方案，现在是第 27 项的首选回退，也可作为配置项长期保留。
 - **控制台行为**：`--windowed` 打包的程序是 Windows GUI 子系统——双击（或由资源管理器/开始菜单启动）没有黑色控制台窗口；在 cmd / PowerShell 里运行时入口会沿父进程链 `AttachConsole` 附着到该终端，`start` / `stop` / `status` / `qr` / `--help` 的输出照常可见；管道/重定向（`> file`、`| ...`）时 Windows 直接把标准句柄传给程序，同样正常。双击默认动作启动失败时弹 Windows 消息框（标题「系统铃声档案馆」）并写数据目录的 `exe_error.log`。
-- **自带运行环境**：目录页（`index/`，含 1,103 个文件清单分片（第 32 项合并后）、`catalog_data.js`、图标、`service-worker.js`）、本地试听服务、系统托盘、内置合成器（含 numpy 加速）、二维码生成，全部在 `RingtoneArchive\_internal\` 里（`sys._MEIPASS` 即 `_internal`）；不依赖本机 Python，也不依赖旧工作区目录。**第 30 项起 ffmpeg 不再随包**（`imageio_ffmpeg` 约 100 MB 移出主包）：需要 amr / wma / aiff / ape / qcp 转码时，把 `ffmpeg.exe` 放到 `<程序目录>\ffmpeg\` 或 `<数据目录>\ffmpeg\`（或装 ffmpeg 进 PATH / 设 `RINGTONE_FFMPEG`），详见下文「第 30 项：ffmpeg 移出主包（可选组件）」。
+- **自带运行环境**：目录页（`index/`，含 1,103 个文件清单分片（第 32 项合并后）、`catalog_data.js`、图标、`service-worker.js`）、本地试听服务、系统托盘、内置合成器（含 numpy 加速）、二维码生成，全部在 `RingtoneArchive\_internal\` 里（`sys._MEIPASS` 即 `_internal`）；不依赖本机 Python，也不依赖作者的开发目录。**第 30 项起 ffmpeg 不再随包**（`imageio_ffmpeg` 约 100 MB 移出主包）：需要 amr / wma / aiff / ape / qcp 转码时，把 `ffmpeg.exe` 放到 `<程序目录>\ffmpeg\` 或 `<数据目录>\ffmpeg\`（或装 ffmpeg 进 PATH / 设 `RINGTONE_FFMPEG`），详见下文「第 30 项：ffmpeg 移出主包（可选组件）」。
 - **运行时写在哪（第 28 项起）**：**不再解压到 `%TEMP%\_MEIxxxxx`**——onedir 直接从 `RingtoneArchive\_internal\` 加载，`%TEMP%` 下不会出现 `_MEI*` 目录。状态、日志、开机自启记录、素材库配置、二维码、应用窗口数据全部写在 **`%LOCALAPPDATA%\RingtoneArchive\`**（不再写 exe 旁边，也不在它下面多套一层 `.workbuddy`）；exe 目录只读，可放 `Program Files`。**源码运行**时数据目录仍是工作区 `.workbuddy\`。
 - **试听素材默认来自 `D:\铃声音效合集`，可改成自己的目录**（只读解压，不复制、不改动）：页面服务面板「素材库目录（试听来源）」、托盘右键菜单「选择素材库目录…」、命令行 `library "<路径>"` 三处任选其一，配置写 `%LOCALAPPDATA%\RingtoneArchive\library.json`（源码运行写 `.workbuddy\library.json`），换浏览器也生效、改完无需重启（详见上文「素材库目录（试听来源）」）。目录页、筛选、统计、收藏、备份等全部功能无需素材库即可使用。
 - **一键诊断 / 反馈报告**（第 23 项）：`RingtoneArchive.exe diag [--open]`，或托盘右键「导出诊断报告…」，或页面服务面板「诊断与反馈」行「导出诊断报告」。报告写到 `%LOCALAPPDATA%\RingtoneArchive\catalog_diag_YYYYMMDD-HHMM.txt`（同分钟第二次起 `-2`、`-3`…），内容含程序版本、系统、端口/模式、素材库目录、`/__status` 全文、ffmpeg/合成器可用性、最近 50 行服务日志、索引摘要与浏览器/WebView2 版本，并新增「数据目录（DATA_DIR）」与运行形态「打包 exe（PyInstaller onedir 目录版）」；只读采集、不联网（详见上文「一键诊断 / 反馈报告」）。
-- **最新打包（2026-12-25 15:56，第 39/40 项完成后的最终重编；上一版 14:10 为第 31–38 项后）**：`python tools/build_exe.py`（20.8s）→ `dist\RingtoneArchive\RingtoneArchive.exe` **5,204,120 B / 5.0 MB / SHA256 `22dd34ad024ac00cc92081aaee3d3f85ee92c228cc350f348f08cb322b5adee0`**；整个 `RingtoneArchive\` **86,376,522 B / 82.4 MB / 1,489 个文件**（exe + `_internal\` 1,488 个；无 ffmpeg / `imageio_ffmpeg`）。`python tools/smoke_exe.py` → `SMOKE OK 34/34（13.0s）`。包内已含 1,103 包合并后索引（`embed_index.json` 1,103 包 / 130,107 音频）、第 31 项更新提示条、第 35 项移动端底栏「备份」入口、**第 40 项 240 张封面（`_internal/index/covers/`：88 系统 + 140 品牌 + 12 分类）与第 39 项榜单（`_internal/index/charts.json`：25 首 / 121 版本 / 16 来源）**。上一版（14:10）为 `0e272aef…3ef3` / 84,489,984 B / 80.6 MB / 1,247 个文件。
+- **最新打包（2026-12-25 15:56，第 39/40 项完成后的最终重编；上一版 14:10 为第 31–38 项后）**：`python tools/build_exe.py`（20.8s）→ `dist\RingtoneArchive\RingtoneArchive.exe` **5,204,120 B / 5.0 MB / SHA256 `22dd34ad024ac00cc92081aaee3d3f85ee92c228cc350f348f08cb322b5adee0`**；整个 `RingtoneArchive\` **86,376,522 B / 82.4 MB / 1,489 个文件**（exe + `_internal\` 1,488 个；无 ffmpeg / `imageio_ffmpeg`）。`python tools/smoke_exe.py` → `SMOKE OK 34/34（13.0s）`。包内已含 1,103 包合并后索引（`embed_index.json` 1,103 包 / 130,107 音频）、第 31 项更新提示条、第 35 项移动端底栏「备份」入口、**第 40 项 240 张封面（`_internal/index/covers/`：88 系统 + 140 品牌 + 12 分类）与第 39 项榜单（`_internal/index/charts.json`：26 首 / 124 个版本 / 16 条来源）**。上一版（14:10）为 `0e272aef…3ef3` / 84,489,984 B / 80.6 MB / 1,247 个文件。
 - **实测**（本机 2026-12-24，第 30 项瘦身版：`RingtoneArchive.exe` 5.0 MB / 5,193,605 B / SHA256 `23a1d297…9196`，整个 `RingtoneArchive\` 目录 80.7 MB / 84,619,439 B / 1,254 个文件（exe + `_internal/` 1,253 个），构建 22:28；`--version` 正常、`start` 1.25s、`/__status` `packages:1110 synth:true ffmpeg:false`；无 ffmpeg 时 mp3 原生 200、mid 合成 200（`X-Audio-Mode: synth`）、amr 200 返回原始字节（`X-Audio-Mode: native`，不转码）；把 `ffmpeg.exe` 放到 `<程序目录>\ffmpeg\` 后重启 → `ffmpeg:true`、amr 200 `X-Audio-Mode: transcode`（11,642 B MP3）；`diag` 报告「ffmpeg 转码：可用（…；来源：可选组件目录）」；`RINGTONE_FFMPEG=off` 仍优先禁用；放到 `<数据目录>\ffmpeg\` 也可启用；`_internal` 无 `imageio_ffmpeg`/ffmpeg 文件；`%TEMP%` 无 `_MEI*`。新 zip 解压实测：解压 2.6s / 1,260 文件、`SHA256SUMS.txt` 1,259 行全对、解压后 `--version`/`start`/`/__status ffmpeg:false synth:true`、mp3 与 mid 试听正常、`stop` 后无 `_MEI*`、无 `.workbuddy`。此前第 28 项 onedir 版：`RingtoneArchive.exe` 5.0 MB / 5,213,196 B / SHA256 `07aa86b1…bc2f`，整个 `RingtoneArchive\` 目录 181.3 MB / 190,073,763 B / 1,257 个文件，构建 21:18，`--version` 0.14–0.16s；`start`（服务就绪）1.28s；`status` 0.21s；`stop` 仅服务 0.64s / 含托盘+窗口 2.03s；默认动作到应用窗口可见：首轮（刚清空 `%LOCALAPPDATA%\RingtoneArchive`、重建 WebView2 profile）5.52s，随后两轮 2.92–3.00s（对比第 27 项 onefile 冷启动 18.6s、再次启动约 5s）；托盘已在跑时再次双击（还原窗口）1.84s；解压新 zip 后首轮默认动作 5.88s（含首次建 WebView2 profile）。`%TEMP%\_MEI*` 全程为空；窗口可见时标题「系统铃声合集 · 目录浏览」、位置 293,86 / 大小 1120×760；`stop` 后窗口消失、状态/托盘文件清空、`app_window.json` 几何已写入 `%LOCALAPPDATA%\RingtoneArchive\`；8765 被占时 `start` 自动改用 8766（打印提示、状态文件 `port:8766`、`/__status` `port:8766`、页面同源可试听、应用窗口导航到 `127.0.0.1:8766`、`diag` 报告「监听端口：8766」、`lan on` 后 `lan_url` 为 `http://192.168.1.2:8766/...` 且 8766 上局域网地址可访问、`qr` 文本含 8766 不含 8765、`lan off` 仍 8766）。此前第 27 项包（单文件 68,745,108 B / `9dc8959f…5564`，20:51）、第 26 项包（68,562,158 B / `830f8f8b…f26e`，19:47）、第 22 项包（68,524,148 B / `0ca40e47…2e21`）实测见 `.workbuddy/memory/`；新构建头几次被杀软扫描会快，耗时随机器负载浮动。
 - **自测与清理**：`dist\RingtoneArchive\RingtoneArchive.exe start` 后直接访问 `http://127.0.0.1:8765/__status`（8765 被占时看 `%LOCALAPPDATA%\RingtoneArchive\catalog_service.json` 里的 `port`）应看到 `"packages": 1103, "ffmpeg": true/false, "synth": true`（第 32 项合并后 1,103 包；ffmpeg 需放可选组件才为 true） 以及 `"source_root": "D:\\铃声音效合集", "root_ok": true, "root_custom": false, "root_error": ""`；`stop` 后窗口/托盘退出、状态与托盘文件清空（`stop` 会同时关闭托盘与应用窗口，无需再手动退出托盘），`%TEMP%` 下不应出现 `_MEI*`。第 27/28 项自测另需看：`%TEMP%` 无残留 `msedgewebview2.exe`、`%LOCALAPPDATA%\RingtoneArchive\app_window_status.json` 为 `{"ok": true}`、无窗口时 `FindWindowW("RingtoneArchiveAppWnd", None)` 为 0、`dist\RingtoneArchive\` 与 `_internal\` 下不生成 `.workbuddy`。清理测试残留：删 `%LOCALAPPDATA%\RingtoneArchive\` 即可（含 WebView2 profile 与诊断报告）。环境变量：`RINGTONE_NO_BROWSER=1`（默认动作只打印地址不打开浏览器）、`RINGTONE_NO_MSGBOX=1`（出错不弹消息框，自动化/无人值守测试用）、`RINGTONE_NO_FOLDER_DIALOG=1`（禁用文件夹选择窗口，`library_pick` 直接返回中文错误，自动化用）、`RINGTONE_WEBVIEW2=0` 或 `RINGTONE_APP_WINDOW=0`（第 27 项：禁用应用窗口；后者同时禁用第 26 项 --app 窗口，改回系统默认浏览器）、`RINGTONE_WEBVIEW2_ARGS`（第 27 项：自定义 WebView2 浏览器参数）、`RINGTONE_APP_DEBUG=1`（第 27 项：写 `app_window.log` + 保留 F12）、`RINGTONE_WEBVIEW2_DATA` / `RINGTONE_APP_GEOM`（第 27 项自测：覆盖 WebView2 数据目录/几何文件）、`RINGTONE_BROWSER=chrome|edge|<exe 完整路径>|default`（第 26 项：指定 --app 窗口用哪个浏览器，`default` = 强制系统默认浏览器）。
 - **子命令语义**：`stop` = 停止本地服务 + 关闭托盘（`restart`、`lan on/off` 只停服务、不动托盘；`tray` 单独启动托盘）；托盘右键「退出托盘并停止服务」是同一效果。未知参数（如 `--param-bogus`）提示用法并返回退出码 2，不会误触发默认动作。
-- **重新打包**：需要 `pip install pyinstaller`，然后 `python tools/build_exe.py`（`--check` 只检查输入是否齐全：`tools/exe_entry.py`、`catalog_paths.py`、`catalog_*.py`、`tools/app_window.py`、`tools/webview2/WebView2Loader.dll`、`index/catalog.html`、`index/catalog_data.js`、`index/files/`、旧工作区 `index.json`）。**第 28 项起改用 PyInstaller `--onedir`**，产物是 `dist/RingtoneArchive/RingtoneArchive.exe` + `dist/RingtoneArchive/_internal/`（`sys._MEIPASS` = `_internal`）；构建前先删整个 `dist/RingtoneArchive/`，成功后自动删除旧的单文件 `dist/RingtoneArchive.exe`。第 27 项起打包会把 `tools/webview2/{WebView2Loader.dll,LICENSE.txt,NOTICE.txt}` 打进 `_internal/webview2/`、把 `build/ringtone_archive.ico` 打进 `_internal` 根目录，并加 `--hidden-import app_window`（第 28 项另加 `--hidden-import catalog_paths`）。构建中间文件在 `build/exe_work`、`build/exe_spec`（可删），图标由 `index/icon-512.png` 用 Pillow 生成 `build/ringtone_archive.ico`（缺 Pillow 时跳过图标）。打包瞬间会把旧工作区 `index.json` 复制成 `index/embed_index.json` 随包带走，结束后立即删除，不留在 `index/` 产物里（exe 试听按包 id 取 zip 路径靠它）。重新打包前先 `stop` 旧 exe，否则正在运行的 `dist\RingtoneArchive\RingtoneArchive.exe` 被占用会导致覆盖失败。改完 exe 后如需安装包，再跑 `python tools/build_installer.py`（见下节「Inno Setup 安装包」）。
+- **重新打包**　安装 PyInstaller 后用 `python tools/build_exe.py --check` 检查入口、WebView2 Loader 与本机索引，再运行 `python tools/build_exe.py`。可用 `--index-dir` 选择站点目录，`--source-root` 指定随包索引的默认 ZIP 路径。脚本将公开网页、分片、图标、封面、榜单与 `embed_index.json` 暂存至 `build/`，随后生成 `dist/RingtoneArchive/RingtoneArchive.exe` 和 `_internal/`。请先停止旧 EXE。安装包和绿色分享包使用已生成的 onedir 目录，更换站点后需先重新打包 EXE。
 - **绿色版 zip 分享包（第 24 项）**：`python tools/build_release_zip.py` → `dist/RingtoneArchive-v1.0.0-win64.zip`（2026-12-25 15:56 最终重编版：**32.5 MB / 34,127,991 B / SHA256 `30327607…2a7af`**（全 `30327607155acad66649bc4766393f6702eabc43f2a4d84c41e4f63649b2a7af`），构建 5.1s；同目录另写 `.zip.sha256`；14:10 版 30.8 MB / 32,301,303 B / `c4fd7614…00a9`、第 30 项版 `538371c8…23a2`、第 28 项含 ffmpeg 版 67.9 MB / 71,210,108 B 已覆盖；`SHA256SUMS.txt` 1,494 行）。zip 内只有一个顶层文件夹 `RingtoneArchive-v1.0.0-win64/`：`RingtoneArchive.exe`（原样存储不二次压缩）、`_internal/`（2026-12-25 15:56 重编版 1,488 个文件，约 82.4 MB，含 `index/covers/` 240 张封面与 `index/charts.json`；14:10 版 1,246 个 / 80.6 MB；第 30 项版 1,253 个 / 80.7 MB；**解压后必须与 exe 同层**）、`使用说明.txt`（UTF-8 带 BOM + CRLF，记事本可直接看：解压即用 3 步、素材库目录、手机扫码、常用命令、应用窗口说明（第 27 项）、反馈与隐私、数据与隐私（第 28 项：onedir 与数据目录、默认端口被占自动换端口、清理方式；第 30 项：ffmpeg 为可选组件，放到 `程序目录\ffmpeg\` 或 `%LOCALAPPDATA%\RingtoneArchive\ffmpeg\` 即启用））、`截图/`（01 目录页 / 02 文件浏览 / 03 手机访问二维码 / 04 手机页面，Pillow 可用时仅把超过 1440×1400 的长图等比缩小且只在更省字节时采用）、`SHA256SUMS.txt`（exe + `_internal/` 全部文件 + 使用说明 + 截图逐文件 SHA256）。版本号读 `tools/exe_entry.py` 的 `VERSION`，统计数字读 `index/catalog_data.js`，构建时间取 exe 的 mtime——同输入重复构建 zip 字节一致；不打包 `dist/.workbuddy/` 运行残留；截图素材优先 `.workbuddy/shots/`，缺了回退 `dist/.workbuddy/shots/`（已另存一份）。`--check` 只检查输入；exe 比会打进包的源码旧时会提示先重新打包。
 - **限制**：未做代码签名，首次运行可能触发 SmartScreen 提示；第 27 项应用窗口依赖系统已装 WebView2 Evergreen Runtime（Win10/11 一般随 Edge 自带，缺失/被策略禁用时自动回退第 26 项），WebView2 的用户数据目录在 `<数据目录>\app_window_webview2`（打包版 `%LOCALAPPDATA%\RingtoneArchive\app_window_webview2`，约 30–80 MB，可删，下次重建）；受限环境（低权限/作业对象限制的会话）自动走 `--no-sandbox` 兼容并写 `app_window_compat.json`（正常环境不会生成）；几何记忆写在 `<数据目录>\app_window.json`；第 26 项的 `--app` 独立窗口依赖本机装有 Chrome / Edge（都没有时回退系统默认浏览器普通标签页），窗口大小/位置由浏览器记忆（首次为默认大小），不是自绘窗口；开机自启项写的是 exe 当前位置，移动 `RingtoneArchive\` 文件夹后需重新执行 `autostart on`；`restart` 后 `status` 显示的 PID 会变化属正常；`--windowed` 下从资源管理器双击带参数不适用（双击只能无参数运行，子命令请在 cmd / PowerShell 里执行）。
 
@@ -153,7 +201,7 @@ dist\RingtoneArchive\RingtoneArchive.exe --version
 - **怎么放**：下载 Windows 版 ffmpeg（官方 https://www.gyan.dev/ffmpeg/builds/ 或 https://github.com/BtbN/FFmpeg-Builds/releases），解压出 `ffmpeg.exe`，在 `RingtoneArchive\` 下新建 `ffmpeg\` 文件夹放进去（即 `RingtoneArchive\ffmpeg\ffmpeg.exe`，与 `RingtoneArchive.exe` 同层），重启服务（`RingtoneArchive.exe stop` 再 `start`，或托盘「重启服务」）即可；`/__status` 的 `ffmpeg` 变为 `true`，`diag` 报告「ffmpeg 转码：可用（…；来源：可选组件目录）」。不想放进程序目录也可放 `%LOCALAPPDATA%\RingtoneArchive\ffmpeg\ffmpeg.exe`。**不放入也不影响其余功能**。
 - **源码运行**：`tools/serve_catalog.py` 的 `find_ffmpeg()` 同样先找工作区根 `ffmpeg\ffmpeg.exe` / `.workbuddy\ffmpeg\ffmpeg.exe`；本机 pip 安装的 `imageio_ffmpeg` 仍会被最后兜底找到（实测源码模式 `ffmpeg:true` 来源 `imageio_ffmpeg`）。
 - **实测**（本机 2026-12-24，新 exe + 新 zip）：无 ffmpeg 时 `/__status` `ffmpeg:false`、`synth:true`；mp3 `X-Audio-Mode: native` 200（224,806 B）、mid `synth` 200（1,550,598 B）、amr `native` 200（1,248 B 原始 `#!AMR`）；把本机 `imageio_ffmpeg` 的 ffmpeg.exe 复制到 `<程序目录>\ffmpeg\ffmpeg.exe` 后重启 → `ffmpeg:true`、amr `transcode` 200（11,642 B MP3，`ID3` 头）；`RINGTONE_FFMPEG=off` 时即使有可选组件仍 `ffmpeg:false`；放到 `<数据目录>\ffmpeg\` 也可启用；`_internal` 内无任何 ffmpeg / imageio_ffmpeg 文件。
-- **安装包已同步重编**（2026-12-25 15:56，第 39/40 项后）：`python tools\build_installer.py`（14.9s）重新生成 `dist\RingtoneArchiveSetup.exe`，现为 **22.6 MB / 23,710,583 B / SHA256 `cdb66511f33d47611fe44dc14b69c8eceab799f0738ca720aa5da950ab36c2e0`**（含 82.4 MB 主包、1,489 个源文件 → 安装后 1,491 个文件），`.sha256` 同步；14:10 版 20.9 MB / 21,950,228 B / `a8508b7a…c021`、第 30 项版 21,946,983 B / `898d44c2…7ff9`、第 29 项首版 47.6 MB / `f27c66d7…4453` 已覆盖。打包后冒烟 `PKG SMOKE 23/23`：zip（顶层唯一、`_internal` 1,488 个文件、封面 240 张、`charts.json` 25 首 / 121 版本 / 16 来源、无 ffmpeg、`SHA256SUMS.txt` 1,494 行且逐文件对应、4 张截图、`catalog.html` 含封面/榜单面板/更新提示条/底栏 10 项，解压版 `smoke_exe.py` 34/34）；安装包（静默安装 7.5s → 1,491 文件、`--version` 1.0.0、安装版 `smoke_exe.py` 34/34、HKCU 卸载项 `InstallLocation`/版本正确、静默卸载 3.6s 后安装目录与卸载项清除、真实 `%LOCALAPPDATA%\RingtoneArchive` 与 Run 项未被测试触碰）。
+- **安装包已同步重编**（2026-12-25 15:56，第 39/40 项后）：`python tools\build_installer.py`（14.9s）重新生成 `dist\RingtoneArchiveSetup.exe`，现为 **22.6 MB / 23,710,583 B / SHA256 `cdb66511f33d47611fe44dc14b69c8eceab799f0738ca720aa5da950ab36c2e0`**（含 82.4 MB 主包、1,489 个源文件 → 安装后 1,491 个文件），`.sha256` 同步；14:10 版 20.9 MB / 21,950,228 B / `a8508b7a…c021`、第 30 项版 21,946,983 B / `898d44c2…7ff9`、第 29 项首版 47.6 MB / `f27c66d7…4453` 已覆盖。打包后冒烟 `PKG SMOKE 23/23`：zip（顶层唯一、`_internal` 1,488 个文件、封面 240 张、`charts.json` 26 首 / 124 个版本 / 16 条来源、无 ffmpeg、`SHA256SUMS.txt` 1,494 行且逐文件对应、4 张截图、`catalog.html` 含封面/榜单面板/更新提示条/底栏 10 项，解压版 `smoke_exe.py` 34/34）；安装包（静默安装 7.5s → 1,491 文件、`--version` 1.0.0、安装版 `smoke_exe.py` 34/34、HKCU 卸载项 `InstallLocation`/版本正确、静默卸载 3.6s 后安装目录与卸载项清除、真实 `%LOCALAPPDATA%\RingtoneArchive` 与 Run 项未被测试触碰）。
 
 ---
 
@@ -182,7 +230,7 @@ dist\RingtoneArchiveSetup.exe /SILENT /NORESTART /DIR="D:\Apps\RingtoneArchive" 
 
   Inno 卸载器会派生一个临时副本进程（`%TEMP%\is-XXXX-uninstall.tmp\_unins.tmp`），所以脚本里调 `unins000.exe /SILENT` 可能立即返回，要等安装目录消失或进程退出再继续（实测静默卸载 3.5–4.1s）；`/VERYSILENT` 同样可用（无进度窗口）。
 - **构建**：`python tools/build_installer.py`（`--check` 只检查 ISCC 与输入；`--out <路径.exe>` 指定输出）。需要本机装有 Inno Setup 6（`ISCC.exe`）：`winget install JRSoftware.InnoSetup` 或官网 https://jrsoftware.org/isdl.php；查找顺序 `INNO_SETUP_ISCC` 环境变量 → PATH → `%LOCALAPPDATA%\Programs\Inno Setup 6` / `C:\Program Files (x86)\Inno Setup 6` / `C:\Program Files\Inno Setup 6`。脚本调 `ISCC.exe /Q /O<dist> /DAppVersion=<版本> /DAppGuid=<AppId> /DAppSrcDir=... /DOutputDir=... /DLangFile=... /DIconFile=... tools\installer.iss`，版本号读 `tools/exe_entry.py` 的 `VERSION`，成功后写 `dist\RingtoneArchiveSetup.exe.sha256`（一行 `<hash>  <文件名>`）。**本机 2026-12-24 已装 Inno Setup 6.7.3**（用户级安装到 `%LOCALAPPDATA%\Programs\Inno Setup 6`，安装器 `innosetup-6.7.3.exe` 的 SHA256 与 winget 清单一致）。安装包时间戳由 Inno 取当前时间，不追求字节级可复现；**改了 `dist\RingtoneArchive\`（重新打包 exe）后要重新跑 `build_installer.py`**，安装包才会带上新程序。
-- **实测（2026-12-25 15:56 最终重编版）**：`PKG SMOKE 23/23`——zip：顶层唯一、`_internal` 1,488 个文件、封面 240 张、`charts.json` 25 首 / 121 版本 / 16 来源、无 ffmpeg 文件名、`SHA256SUMS.txt` 1,494 行且与包内文件逐一对应、4 张截图、`catalog.html` 含封面/`charts-panel`/`app-update`/`--nav-count:10`，解压版 `smoke_exe.py` 34/34；安装包：静默安装 7.5s → 1,491 个文件、`--version` 1.0.0、安装版 `smoke_exe.py` 34/34、HKCU 卸载项 `InstallLocation` 与版本正确、静默卸载 3.6s 后安装目录清空且卸载项移除、真实数据目录未被创建。14:10 版 `PKG SMOKE 18/18`（`0e272aef…3ef3` / 1,247 文件 / `SHA256SUMS` 1,252 行 / `--nav-count:9`）已覆盖。**历史实测**（本机 2026-12-24；第 30 项瘦身后重编的新包另测：静默安装 10.6s → 1,256 文件、无 `imageio_ffmpeg`、`--version` 1.0.0、`start` 后 `/__status ffmpeg:false synth:true packages:1110`、mp3 `native` / mid `synth` / amr `native` 200、静默卸载后安装目录与卸载项清除、数据保留；下列为第 29 项首版含 ffmpeg 的完整实测，`test_installer.py` 全流程通过 `ALL INSTALLER OK`）：静默安装 21.8s → 1,259 个文件（exe 5,213,196 B、`_internal\`、`unins000.exe`/`unins000.dat`）、卸载项字段齐全（`DisplayName` 系统铃声档案馆 1.0.0、`DisplayVersion` 1.0.0、`Publisher` 系统铃声档案馆、`InstallLocation`、`UninstallString`、`DisplayIcon`、`EstimatedSize` 189892 KB、`NoModify`/`NoRepair`）、开始菜单 2 个 `.lnk`、桌面 `.lnk`（真实桌面 `D:\OneDrive\桌面`）、默认不写自启；安装版默认启动 10.46s 出应用窗口、数据写 `%LOCALAPPDATA%\RingtoneArchive\`（状态 `port: 8765`）、安装目录无 `.workbuddy`；运行中再次静默安装（`/TASKS=desktopicon,autostart`）升级成功 28.8s、旧服务 PID 退出、窗口与状态清空、Run 写入 `"<安装目录>\RingtoneArchive.exe" --tray`、随后 `start`/`stop` 正常；静默卸载（保留数据）4.1s → 安装目录/卸载项/开始菜单/桌面/自启全清、数据保留；再装到另一目录（`/TASKS=` 不建桌面快捷方式）→ 卸载 `/DELETEUSERDATA` 3.5s → 安装目录与数据目录均删除。交互卸载另测：两个中文询问框都出现、个人数据询问框默认按钮 = 「否」（`DM_GETDEFID` 低字 7 = IDNO）、按 Enter 后数据保留、安装目录清空。
+- **实测（2026-12-25 15:56 最终重编版）**：`PKG SMOKE 23/23`——zip：顶层唯一、`_internal` 1,488 个文件、封面 240 张、`charts.json` 26 首 / 124 个版本 / 16 条来源、无 ffmpeg 文件名、`SHA256SUMS.txt` 1,494 行且与包内文件逐一对应、4 张截图、`catalog.html` 含封面/`charts-panel`/`app-update`/`--nav-count:10`，解压版 `smoke_exe.py` 34/34；安装包：静默安装 7.5s → 1,491 个文件、`--version` 1.0.0、安装版 `smoke_exe.py` 34/34、HKCU 卸载项 `InstallLocation` 与版本正确、静默卸载 3.6s 后安装目录清空且卸载项移除、真实数据目录未被创建。14:10 版 `PKG SMOKE 18/18`（`0e272aef…3ef3` / 1,247 文件 / `SHA256SUMS` 1,252 行 / `--nav-count:9`）已覆盖。**历史实测**（本机 2026-12-24；第 30 项瘦身后重编的新包另测：静默安装 10.6s → 1,256 文件、无 `imageio_ffmpeg`、`--version` 1.0.0、`start` 后 `/__status ffmpeg:false synth:true packages:1110`、mp3 `native` / mid `synth` / amr `native` 200、静默卸载后安装目录与卸载项清除、数据保留；下列为第 29 项首版含 ffmpeg 的完整实测，`test_installer.py` 全流程通过 `ALL INSTALLER OK`）：静默安装 21.8s → 1,259 个文件（exe 5,213,196 B、`_internal\`、`unins000.exe`/`unins000.dat`）、卸载项字段齐全（`DisplayName` 系统铃声档案馆 1.0.0、`DisplayVersion` 1.0.0、`Publisher` 系统铃声档案馆、`InstallLocation`、`UninstallString`、`DisplayIcon`、`EstimatedSize` 189892 KB、`NoModify`/`NoRepair`）、开始菜单 2 个 `.lnk`、桌面 `.lnk`（真实桌面 `D:\OneDrive\桌面`）、默认不写自启；安装版默认启动 10.46s 出应用窗口、数据写 `%LOCALAPPDATA%\RingtoneArchive\`（状态 `port: 8765`）、安装目录无 `.workbuddy`；运行中再次静默安装（`/TASKS=desktopicon,autostart`）升级成功 28.8s、旧服务 PID 退出、窗口与状态清空、Run 写入 `"<安装目录>\RingtoneArchive.exe" --tray`、随后 `start`/`stop` 正常；静默卸载（保留数据）4.1s → 安装目录/卸载项/开始菜单/桌面/自启全清、数据保留；再装到另一目录（`/TASKS=` 不建桌面快捷方式）→ 卸载 `/DELETEUSERDATA` 3.5s → 安装目录与数据目录均删除。交互卸载另测：两个中文询问框都出现、个人数据询问框默认按钮 = 「否」（`DM_GETDEFID` 低字 7 = IDNO）、按 Enter 后数据保留、安装目录清空。
 - **限制**：安装包**未做代码签名**，首次运行可能触发 SmartScreen 提示（「更多信息 → 仍要运行」）；按用户安装（不需要管理员），不写 `Program Files`、不写 HKLM；`EstimatedSize` 约 87 MB（`_internal\` 约 82.4 MB 解压后；14:10 版约 85 MB / 80.6 MB、第 30 项版 80.7 MB、第 29 项首版含 ffmpeg 约 189892 KB）；卸载请以 `<安装目录>\unins000.exe` 或设置里的卸载项为准，不要直接删安装目录（会留下卸载项/快捷方式/自启项）；安装目录被手动移动后自启项需重新设置（`autostart on` 或重装时勾选）；安装包只包含 `dist\RingtoneArchive\`（不含绿色版 zip、`.workbuddy` 等）。
 
 ---
@@ -207,7 +255,7 @@ dist\RingtoneArchiveSetup.exe /SILENT /NORESTART /DIR="D:\Apps\RingtoneArchive" 
 - **数据链路**：`tools/charts_seed.json`（人工策展种子：标准名、别名、品牌、系统 / 年份、版本引用、标签、编辑热度 0–100、依据链接）→ `python tools/build_charts.py`（校验每个 `pkg/file/sub` 版本引用，按「品牌（或 `match.brands` 多品牌）+ 文件名正则（可选 `match.dir` 目录过滤）」统计合集覆盖，计算热度）→ `index/charts.json` → `python tools/build_catalog.py` 合并进 `index/catalog_data.js` 的 `charts` 字段。当前 **26 首 / 124 个版本 / 12 个品牌 / 覆盖 169 个整包**；每首可切换收录版本（如 Over the Horizon 2011–2026 共 16 个年度版本、Nokia Tune 单音 MIDI / N8 AAC / Lumia MP3 / Remix、vivo OriginOS 1/3/7、小米 MIUI V4–HyperOS 4、华为 HarmonyOS 2–5 与 nova 专属包（Flourish）、荣耀 6/6X/4A（Honor）、OPPO 放假（ColorOS Watch 6 一加版 Holiday.ogg）、OPPO《缓和》（ColorOS 2/3/5 的 ringtone_001.ogg，用户试听核对）、魅族 Flyme 4/7/12）。
 - **热度口径（本地参考榜，不是全网播放量）**：`热度 = 编辑热度 × 75% + 合集覆盖分 × 25% + 本机加成`；`合集覆盖分 = round(100 × sqrt(min(覆盖包数, 40) / 40))`；`本机加成 = min(本机试听次数, 10) + 有任一版本被收藏（+2）`。编辑热度依据公开资料与用户 2026-12-25 提供的抖音热度线索人工设定（用户线索：闹钟榜 vivo 新世界最火、苹果雷达、华为 Flourish、OPPO 放假、小米白日梦；来电榜 华为 Dream It Possible、老荣耀 Honor）；其中 OPPO《放假》由用户 23.9 秒录音与 ColorOS Watch 6（一加版）`alarms/Holiday.ogg` 逐样本互相关确认（NCC -0.87，录音左右声道反相）；每条附「依据」链接与说明；面板底部可展开 16 条参考来源（ringtonia / ringtone-mania / ringosapp / MacRumors / Apple 声音博物馆 / vivo 社区 / B 站 2026 默认铃声鉴赏 / GSMArena / 百度百科 / 今日头条《不同手机闹铃》/ 花粉俱乐部 / 荣耀社区 / 百度知道 等）。
 - **试听与计数**：每行「▶ 试听」播放当前所选版本（复用现有 `playFile`：原生格式直放、MIDI 等走合成器），同时把本机试听次数写入 `localStorage.catalogChartPlays`（`{ 条目id: { n, at } }`，只在本机，不写索引）；「所属包」打开当前版本所在整包或子包详情。版本 chip 只切换代表版本，不改变榜单排序（排序按条目热度）。「我的常听」按本机试听次数、收藏、热度排序。
-- **数据边界**：榜单只读旧索引与 `tools/charts_seed.json`，不改动 `D:\铃声音效合集`、不改索引语义；收藏 / 试听计数只在本机浏览器，已纳入「备份与恢复」（`catalogChartPlays`）。
+- **数据边界**：榜单只读所选索引与 `tools/charts_seed.json`，不改动 `D:\铃声音效合集`、不改索引语义；收藏 / 试听计数只在本机浏览器，已纳入「备份与恢复」（`catalogChartPlays`）。
 - **实测（2026-12-25）**：`build_charts.py --check` 25 条全过、0 警告；无头 Chrome 交互自测：25 行、16 个版本 chips 切换、试听计数 +1（热度 96→97；放假 70→71 且「本机试听 1 次」）、品牌榜苹果 6 条 / 荣耀 1 条 / OPPO / 真我 2 条（放假、OPPO Tune）、类型榜闹钟 5 条（雷达、新世界、Flourish、白日梦、放假）、我的常听 1 条、所属包抽屉打开、移动底栏 10 项、来源 16 条；新增条目主版本音频 `/__audio` 抽查 206（Flourish / Daydream / Honor.ogg / Holiday.ogg 91,477 B）；窄屏（500px）`scrollWidth=497 ≤ innerWidth=512` 无横向溢出；截图 `.workbuddy/shots/p39_charts_desktop.png`、`p39_charts_narrow_crop.png`；`validate_catalog.py` `errors: []`。
 - **未做（P1/P2）**：`chart_candidates.py` 自动候选池与扩充到 200–500 首；新入库榜；OPPO《缓和》等文件名无法确认的铃声（ColorOS 包内只有 `ringtone_001…010.ogg`）待指纹 / 听感核对；弱特征版本核对、热度导入导出。
 - **OPPO《放假》核对记录（2026-12-25 15:44）**：用户提供 23.9 秒录音；`p0337`（一加 · ColorOS Watch 6（一加版））`alarms/Holiday.ogg`（4.95 秒，91,477 B）与录音 4.41–9.36 秒段逐样本归一化互相关 **-0.87**（录音左右声道反相，单声道混合极性相反），录音 0–3.3 秒也命中同文件 0.64 秒起片段（-0.82）；原 3 个手机包候选 `Rise.ogg` / `9_Alarm.ogg` / `Dynamic_Weather.ogg` 均不匹配（|NCC|≤0.22）。本库 OPPO 手机包 alarms 无 `Holiday.ogg`，仅这枚手表整包收录（同包 `ringtones/` 也有一份同大小）；录音 10.7–20.6 秒一段在 OPPO + 一加 1,383 个闹钟类文件中无强匹配（最高 0.43，疑误配），未归入。榜单条目 `oppo-holiday` 编辑热度 88、覆盖 1 包（仅手表包）、热度 70；`match.brands` 允许跨品牌计数，版本引用 `dir=alarms` 精确选中闹钟目录行（否则会因优先 ringtone 而显示为来电）。
@@ -250,9 +298,11 @@ python tools/catalog_service.py start --lan
 ├─ LICENSE                    MIT 许可证（仅覆盖原创代码、文档与原创图形；见 NOTICE.md）
 ├─ CONTRIBUTING.md            贡献指南（反馈 / 开发环境 / 本地检查 / PR 约定）
 ├─ SECURITY.md                安全策略、隐私说明与版权 / 删除请求通道
-├─ .github/                   Issue 模板（Bug / 功能建议 / 铃声线索）、PR 模板、CI（ci.yml：ci_check + node --check）
+├─ .github/                   Issue 模板、PR 模板与 CI（静态检查、Python 与 Node 回归测试）
 ├─ docs/                      示意图（desk_v2.png）与仓库社交预览图（social_preview.png）
-├─ index/                     构建产物（不要手改，由 tools/build_catalog.py 生成）
+├─ index/                     本地数据，不随源码提交
+│  ├─ index.json              构建输入，保存稳定包号和 ZIP 相对路径
+│  ├─ files.jsonl             构建输入，每个音频条目一行
 │  ├─ catalog.html            单页应用（内联模板 + 样式，纯静态）
 │  ├─ catalog_data.js         前端数据 window.CATALOG（索引重算结果）
 │  ├─ files/pXXXX.js          按包拆分的文件清单（懒加载，window.CATALOG_FILES）
@@ -260,14 +310,16 @@ python tools/catalog_service.py start --lan
 │  ├─ covers_map.json         第 40 项：封面映射（families / brands / kinds / packages → 文件名；build_catalog 读入进 catalog_data.js 的 covers）
 │  ├─ charts.json             第 39 项：热门铃声榜数据（tools/build_charts.py 生成；build_catalog 读入进 catalog_data.js 的 charts）
 │  ├─ manifest.json           PWA 清单
-│  ├─ service-worker.js       PWA 离线缓存（手工维护；当前 CACHE_NAME=ringtone-archive-shell-v10；改 SW 内容时同步提升版本号）
+│  ├─ service-worker.js       PWA 离线缓存，初始版本来自 templates/pwa/
 │  ├─ icon-*.png / icon.svg   应用图标
 │  └─ year_*.json / split_supplement.json / batch/  年份补强与人工核查数据（构建输入）
-├─ templates/                 源文件（改这里，然后重建 index/）
+├─ templates/                 网页与静态资源源文件
+│  ├─ pwa/                    清单、图标和离线脚本，首次构建自动补缺
 │  ├─ catalog_template.html   页面骨架
 │  ├─ catalog.css             样式（含液态玻璃、深色主题、移动端适配）
 │  └─ catalog.js              全部业务逻辑（单文件 IIFE）
-├─ tools/                     构建、服务与数据脚本（仅 Python 标准库；可选 numpy 加速、可选外部 ffmpeg）
+├─ tools/                     构建、服务与数据脚本
+│  ├─ build_index.py          只读扫描 ZIP，生成 index.json、files.jsonl 和 coverage.json
 │  ├─ build_catalog.py        生成 index/catalog.html 与 catalog_data.js
 │  ├─ validate_catalog.py     校验 index/ 产物一致性与抽样音频
 │  ├─ catalog_service.py      本地服务管理与托盘/自启/二维码/素材库命令（start/stop/restart/status/lan/tray/autostart/qr/library/diag）
@@ -281,7 +333,7 @@ python tools/catalog_service.py start --lan
 │  ├─ exe_entry.py            EXE 统一入口（--windowed；默认=托盘+第 27 项 WebView2 应用窗口，失败回退第 26 项 --app 独立窗口/默认浏览器；内部参数 --serve / --tray / --qr；子命令转交 catalog_service；AttachConsole 沿父进程链附着终端）
 │  ├─ app_window.py           第 27 项：独立应用窗口（Win32 顶层窗口 + WebView2，纯 ctypes COM；WindowHost 供托盘进程内嵌、AppWindow 独立进程模式；几何记忆/单实例/关闭=收起到托盘/受限环境 --no-sandbox 自动兼容）
 │  ├─ webview2/               第 27 项：微软 WebView2 SDK 1.0.4402.50 的 x64 WebView2Loader.dll + LICENSE.txt + NOTICE.txt（随包分发）
-│  ├─ catalog_paths.py       第 28 项：路径唯一来源（SITE_ROOT / DATA_ROOT / DATA_DIR；源码=工作区/.workbuddy，打包版 onedir=_MEIPASS 与 %LOCALAPPDATA%\RingtoneArchive）；第 30 项：optional_ffmpeg_dirs()/find_optional_ffmpeg() 可选组件 ffmpeg 查找目录
+│  ├─ catalog_paths.py        统一解析索引、素材库、运行数据、公开资源和可选组件目录
 │  ├─ build_exe.py            EXE 打包脚本（第 28 项起 PyInstaller --onedir --windowed，产物 dist/RingtoneArchive\RingtoneArchive.exe + _internal\；第 30 项起 --exclude-module imageio_ffmpeg，ffmpeg 改为可选组件）
 │  ├─ build_release_zip.py   绿色版 zip 分享包（第 24 项；第 28 项 onedir 版：RingtoneArchive.exe + _internal/ + 使用说明.txt + 4 张截图 + SHA256SUMS.txt → dist/RingtoneArchive-v<版本>-win64.zip 与 .zip.sha256；解压即用）
 │  ├─ build_installer.py     第 29 项：Inno Setup 安装包构建（调 ISCC.exe 编译 installer.iss → dist\RingtoneArchiveSetup.exe + .sha256）
@@ -290,13 +342,13 @@ python tools/catalog_service.py start --lan
 │  ├─ build_icons.py          应用图标生成（Pillow 画 icon-*.png）
 │  ├─ catalog_fp.py           近重复成员独有音频迁移工具（plan/export，只读 zip 中央目录 CRC32+字节数，
 │  │                         输出迁移包 merge_<组>_<成员>_into_<代表>.zip + 报告/迁移单，不改原始合集与索引）
-│  ├─ import_package.py       新包入库脚本（复制 zip → 调旧索引器 → 重建当前目录）
+│  ├─ import_package.py       复制新 ZIP，调用项目内索引器并重建所选目录
 │  ├─ build_covers.py         第 40 项：封面生成（Pillow → index/covers/*.webp + covers_map.json；--force / --check；统一原创墨色声波模板，无品牌 Logo / 官方图 / 仿品牌配色）
-│  ├─ build_charts.py         第 39 项：热门铃声榜数据生成（读 charts_seed.json + 旧索引，校验版本引用、统计覆盖度、算热度 → index/charts.json；--check 只校验）
+│  ├─ build_charts.py         第 39 项：热门铃声榜数据生成（读 charts_seed.json + 所选索引，校验版本引用、统计覆盖度、算热度 → index/charts.json；--check 只校验）
 │  ├─ charts_seed.json        第 39 项：榜单策展种子（26 首的代表版本 / 别名 / 标签 / 编辑热度 / 依据链接；新增或改榜单只改这里）
 │  ├─ smoke_exe.py            第 37 项：打包产物冒烟脚本（python tools/smoke_exe.py [--exe PATH]；34 项检查：CLI/默认动作/服务/停止/qr/diag/autostart；隔离 LOCALAPPDATA 到临时目录，不改真实数据）
 │  ├─ ci_check.py             仓库自检（CI 与本地共用：Python 编译 / JSON / 必需文件；python tools/ci_check.py）
-│  ├─ legacy/                 第 36 项：已归档的一次性数据脚本（year_research.py、build_year_supplement.py、build_year_quality.py、build_split_supplement.py、build_entry_cleanup.py、build_batches.py；仍被 import_package.py 按顺序调用）
+│  ├─ legacy/                 年份、拆包、核查清单和批次工具，按需读取本地补充表
 │  └─ year_quality_overrides.json  年份人工修正表（build_catalog.py 与 legacy/build_year_quality.py 共用，故留在 tools/）
 ├─ dist/
 │  ├─ RingtoneArchive/        第 28 项 onedir 打包产物目录（python tools/build_exe.py 生成）
@@ -314,29 +366,23 @@ python tools/catalog_service.py start --lan
    └─ roadmap_progress.md     路线图进度（已 COMPLETED）
 ```
 
-只读的外部依赖（本工作区不修改）：
-
-- `D:\铃声音效合集` —— 原始 zip 素材库（入库复制目标、试听解压来源）
-- `C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19\index` —— 旧工作区索引（`index.json` / `files.jsonl`，构建与试听的权威索引；第 32 项合并后已用旧索引器重建并还原稳定 id）
-- `D:\铃声音效合集_合并移出_20261225` —— 第 32 项合并的存档（`移出的成员包\` 7 个、`被替换的旧代表包\` 3 个、`旧索引备份\` index.json/files.jsonl/coverage.json；用于回滚，不是索引来源）
+浏览已构建目录不需要外部工作区。`build_index.py`、补充拆包、试听和校验只读访问 ZIP。`import_package.py` 会把新 ZIP 复制进指定素材库并更新本地索引，请先确认目标位置。
 
 ---
 
 ## 构建与校验
 
-改完 `templates/` 下任何文件，必须重建 `index/` 并校验：
+修改网页模板后运行以下命令。封面、榜单只在需要更新这些资源时另行生成。
 
 ```bash
 node --check templates/catalog.js
-python tools/build_covers.py
-python tools/build_charts.py
 python tools/build_catalog.py
 python tools/validate_catalog.py
 ```
 
-- `build_catalog.py` 读取旧工作区 `index.json/files.jsonl` 与本工作区 `index/` 下的年份补强数据，重算输出 `index/catalog.html` 与 `index/catalog_data.js`（可重复运行，结果确定）。
+- `build_catalog.py` 读取所选目录的两份原始输入，更新 `catalog.html`、`catalog_data.js` 和 `files/*.js`。没有补充表时使用原始显式年份。`templates/pwa/` 中的文件只补缺项，已有的自定义图标和缓存策略会保留。
 - 封面（第 40 项）：`python tools/build_covers.py` 生成 `index/covers/*.webp`（系统 88 / 品牌 140 / 分类 12，共 240 张约 1.6 MB）与 `index/covers_map.json`；`build_catalog.py` 把映射写入 `catalog_data.js` 的 `covers`。统一原创「墨色声波」模板（中性渐变 + 声波柱 + 纯文字名称 + 非官方标注），不含任何品牌 Logo / 官方图；新增品牌/系统后跑一次（默认只补缺，`--force` 全量重建，`--check` 只检查依赖/字体/数量）。
-- 热门铃声榜（第 39 项）：`python tools/build_charts.py`（`--check` 只校验并打印汇总）读取 `tools/charts_seed.json` + 旧索引，校验每个版本引用、统计覆盖包数并写 `index/charts.json`；`build_catalog.py` 把它写进 `catalog_data.js` 的 `charts`（缺失时前端显示空态）。新增或修改榜单条目只改 `charts_seed.json`，不要手写 `index/charts.json`；种子里 `versions[].pkg/file/sub` 写错会直接报错退出。改完种子后按 `build_charts.py` → `build_catalog.py` → `validate_catalog.py` 顺序执行。
+- 热门铃声榜（第 39 项）：`python tools/build_charts.py`（`--check` 只校验并打印汇总）读取 `tools/charts_seed.json` + 所选索引，校验每个版本引用、统计覆盖包数并写 `index/charts.json`；`build_catalog.py` 把它写进 `catalog_data.js` 的 `charts`（缺失时前端显示空态）。新增或修改榜单条目只改 `charts_seed.json`，不要手写 `index/charts.json`；种子里 `versions[].pkg/file/sub` 写错会直接报错退出。改完种子后按 `build_charts.py` → `build_catalog.py` → `validate_catalog.py` 顺序执行。
 - `validate_catalog.py` 校验产物一致性并抽查代表性音频；输出 JSON 中 `"errors": []` 才算通过。
 - 分享包（第 24 项）：`python tools/build_release_zip.py`（先 `python tools/build_exe.py` 出新 exe；`--check` 只查输入）。`--out <路径.zip>` 可指定输出位置，测试/临时输出用。
 - 安装包（第 29 项）：`python tools/build_installer.py`（先 `python tools/build_exe.py` 出 `dist\RingtoneArchive\`；`--check` 只查 ISCC 与输入；`--out` 指定输出）。需要 Inno Setup 6（`ISCC.exe`；`winget install JRSoftware.InnoSetup` 或官网，查找顺序 `INNO_SETUP_ISCC` → PATH → 常见目录）。产物 `dist\RingtoneArchiveSetup.exe` + `.sha256`。
@@ -345,7 +391,7 @@ python tools/validate_catalog.py
 
 ## 入库流程（新包入库向导）
 
-新铃声 zip 的导入分两步：**页面生成待上传批次与清单** → **本机脚本复制入库并重建索引**。全程不覆盖已有包、不改动原始合集。
+向导负责生成清单和命令。执行入库命令会复制 ZIP 到指定素材库并重建所选目录。原文件保留，同名目标默认拒绝覆盖。
 
 1. 页面侧栏（或首屏按钮 / 拖放）打开「⇪ 新包入库」，选择或拖入 zip。
 2. 前端纯读 zip 中央目录解析：识别品牌（内置品牌规则表）、年份、系统，自动给出规范命名 `品牌/包名.zip` 与网盘目标 `铃声音效合集/品牌/包名.zip`，并查重（与现有包/子包/文件清单比对）。品牌、包名可手动改。
@@ -354,8 +400,8 @@ python tools/validate_catalog.py
 4. 在本机执行生成的命令（或手动执行）：
 
    ```powershell
-   # 单个包：复制 zip 到 D:\铃声音效合集\品牌\包名.zip，调用旧索引器，重建当前目录
-   python tools/import_package.py --zip "D:\铃声待上传\incoming_YYYYMMDD-HHMM\华为\华为 Mate 70 测试包 2025.zip" --brand "华为" --name "华为 Mate 70 测试包 2025"
+   # 单个包入库，先确认素材库和索引目录
+   python tools/import_package.py --zip ".\铃声待上传\样本包.zip" --brand "示例品牌" --source-root "E:\我的素材库" --index-dir ".\my-index"
    ```
 
    - 同名目标默认拒绝覆盖；只有显式加 `--replace` 才会替换（向导生成的命令永不带 `--replace`）。
@@ -383,7 +429,7 @@ python tools/validate_catalog.py
 | `catalogPlayQueue` | 播放队列 `{ items: [{p,d,n,e,sp,k,s}], index, at }`，上限 500 条，按 `p\|d\|n\|e` 去重 | 文件浏览「队列」、队列抽屉/面板、收藏「全部播放」、切歌 |
 | `catalogChartPlays` | 第 39 项：热门铃声榜本机试听计数 `{ 条目id: { n, at } }`（`min(n, 10)` 计入热度；只在本机） | 榜单「▶ 试听」；备份恢复时只补本机没有的条目 |
 | `catalogIntakeHistory` | 新包入库记录（≤60 条） | 入库向导每次解析/写入 |
-| `catalogIntakeSettings` | 入库向导设置 `{ staging, netdisk }`，默认 `D:\铃声待上传` / `铃声音效合集` | 入库向导设置 |
+| `catalogIntakeSettings` | 入库向导设置 `{ staging, netdisk }`，默认 `.\铃声待上传` / `铃声音效合集` | 入库向导设置 |
 | `catalogPwaGuideSeen` | PWA 安装指引是否已展示过（`1`） | 安装指引弹窗关闭时 |
 | `catalogUpdateDismissed` | 第 31 项：已点「稍后」的更新版本号（同版本不再弹顶部更新提示条，新版本会再提示；不参与备份） | 顶部更新提示条「稍后」 |
 
@@ -403,7 +449,7 @@ python tools/validate_catalog.py
 - **系统 / 品牌 / 分类封面（第 40 项 P0，合规版）**：主列表卡片与详情抽屉顶部显示 16:9 封面，取图顺序 `covers.packages[pXXXX]`（单包覆盖，预留）→ 系统家族 88 → 品牌 140 → 音频分类 12；缺图或加载失败回退文字渐变卡（`.card-cover.cover-missing`）。封面是构建时用 Pillow 生成的**原创统一模板**「墨色档案卡」：6 组中性低饱和渐变（按名字哈希选取，不与品牌主色对应）+ 原创声波柱（高度由名字哈希确定）+ 品牌/系统名纯文字 + 右上「NON-OFFICIAL ARCHIVE」胶囊 + 左下「非官方整理 · 仅供识别」；共 240 张约 1.6 MB。**不使用任何品牌官方 Logo、宣传图/产品图，也不按品牌官方配色/字体仿制**；`loading="lazy"` 懒加载、列表视图隐藏封面保持紧凑、PWA 首次加载后进运行时缓存。若获得授权要换自有图，可自行替换 `index/covers/` 同名文件（不建议把来源不明的官方图放进公开仓库）。
 - **档案质量标记**：待核查 / 缺年份 / 疑似重复 / 已确认，四种标记支持筛选、快速建议、导出 JSON/CSV、从导出的 JSON 导入恢复或合并；「重复与重叠」面板可直接联动：近重复组每行有「标疑似重复 N」按钮（一键标组内非代表成员，已标过的组显示「已标疑似重复 1/1」），`identical` / `near_duplicate` 包对行有单包「标疑似重复」按钮并显示当前标记；已有其它标记的包不会被覆盖（跳过并提示），组内代表包不会被误标；面板内包名可点开详情，详情「近重复组」一行有「在重复与重叠中查看」跳转，质量面板有「查看重复与重叠」入口。
 - **重复包合并清单导出**：「重复与重叠」面板头部可一键导出合并清单（`catalog_merge_plan_YYYYMMDD-HHMM.md / .json / .csv`）。清单按近重复组给出建议：保留代表包、合并后移除非代表包（第 32 项之前为 7 组 / 7 个成员包，预计释放 1,155 个音频文件、约 177 MB；其中 7 个仅成员包独有的唯一音频需先迁移到代表包；**第 32 项已于 2026-12-25 执行完成**：现索引 0 组，净减少 1,148 个音频（131,255 → 130,107）、净释放约 174.6 MB，成员包与旧代表包存档在 `D:\铃声音效合集_合并移出_20261225\`）。`.md` 为可读清单（结论摘要、可合并 / 可移除组表、逐包明细、`identical` / `near_duplicate` 包对、`subset` / `superset` 包含关系参考与口径说明）；`.json` 为结构化数据 `{ app, kind: "catalogMergePlan", exported_at, readonly: true, summary, groups, duplicate_pairs, containment_pairs }`；`.csv` 每行一个建议合并移除的成员包（带 BOM，含 `group_id / action / action_label / keep_id / merge_id / relation / jaccard / shared_unique / member_unique_only / member_size_bytes / release_* / current_mark*` 等列）。纯只读导出：不删除原始压缩包、不改索引、不改质量标记；面板内组表的非代表成员同时标「建议合并」徽标，面板顶部合计行显示组数 / 成员数 / 可释放空间，`subset` / `superset` 仅作提示不作删除依据，`overlap` 仅部分重叠不列入建议。
-- **近重复成员独有音频迁移**：「重复与重叠」面板的「成员独有音频迁移」区块列出每个近重复组待移除成员里、代表包未覆盖的独有音频（第 32 项合并前：7 组 / 7 个成员，其中 3 个成员有独有音频，共 7 个 / 2,469,456 字节约 2.4 MB，同名不同内容冲突 3 处）。比对口径与旧索引器一致：只读 zip 中央目录的 CRC32 + 文件字节数，忽略 `__MACOSX` 等垃圾项，文件名按 `decode_zip_filename` 规则还原编码。页面内可导出迁移单 `catalog_dup_migration_YYYYMMDD-HHMM.md`（摘要 / 迁移包清单 / 无需迁移成员 / 独有明细 / 人工执行步骤）与 `catalog_dup_migration_YYYYMMDD-HHMM.json`（`kind: "catalogDupMigrationPlan"`，含 `summary` 与逐组逐成员 `files`），并可一键复制命令行迁移命令；纯只读展示，不删除原始压缩包、不改索引。实际生成迁移包在命令行执行：`python tools/catalog_fp.py plan`（只读打印清单）或 `python tools/catalog_fp.py export --out "铃声音效待合并"`（输出 `merge_g05_p0906_into_p0907.zip` 这类「代表包全部条目 + 成员独有音频」候选 zip、`migration_export_report.json` 与 `migration_plan.md`；同名不同内容的独有音频在迁移包内改名为 `<原名>__from_<成员包id>.<原扩展名>` 保留，不覆盖代表包同名文件；原始 zip 不改，非 ASCII 文件名在迁移包内置 UTF-8 标志位）。核对迁移包（条目数 = 代表包条目数 + 独有音频数、`zipfile.testzip()` 无坏块）后，人工替换代表包并重建索引，再把成员包移出合集。`tools/build_catalog.py` 在构建时调用 `catalog_fp.build_plan` 把只读清单写入 `window.CATALOG.dup_migration`（原目录不可读时不影响目录页构建，仅记录 `error`）。
+- **近重复成员独有音频迁移**：「重复与重叠」面板的「成员独有音频迁移」区块列出每个近重复组待移除成员里、代表包未覆盖的独有音频（第 32 项合并前：7 组 / 7 个成员，其中 3 个成员有独有音频，共 7 个 / 2,469,456 字节约 2.4 MB，同名不同内容冲突 3 处）。比对口径与项目内索引器一致：只读 zip 中央目录的 CRC32 + 文件字节数，忽略 `__MACOSX` 等垃圾项，文件名按 `decode_zip_filename` 规则还原编码。页面内可导出迁移单 `catalog_dup_migration_YYYYMMDD-HHMM.md`（摘要 / 迁移包清单 / 无需迁移成员 / 独有明细 / 人工执行步骤）与 `catalog_dup_migration_YYYYMMDD-HHMM.json`（`kind: "catalogDupMigrationPlan"`，含 `summary` 与逐组逐成员 `files`），并可一键复制命令行迁移命令；纯只读展示，不删除原始压缩包、不改索引。实际生成迁移包在命令行执行：`python tools/catalog_fp.py plan`（只读打印清单）或 `python tools/catalog_fp.py export --out "铃声音效待合并"`（输出 `merge_g05_p0906_into_p0907.zip` 这类「代表包全部条目 + 成员独有音频」候选 zip、`migration_export_report.json` 与 `migration_plan.md`；同名不同内容的独有音频在迁移包内改名为 `<原名>__from_<成员包id>.<原扩展名>` 保留，不覆盖代表包同名文件；原始 zip 不改，非 ASCII 文件名在迁移包内置 UTF-8 标志位）。核对迁移包（条目数 = 代表包条目数 + 独有音频数、`zipfile.testzip()` 无坏块）后，人工替换代表包并重建索引，再把成员包移出合集。`tools/build_catalog.py` 在构建时调用 `catalog_fp.build_plan` 把只读清单写入 `window.CATALOG.dup_migration`（原目录不可读时不影响目录页构建，仅记录 `error`）。
 - **用户数据一键备份与恢复**：侧栏「备份与恢复」、移动端底栏「备份」（第 35 项）或工具栏「备份/恢复」打开面板，把本机全部个人数据（上表 15 个键：`catalogFavorites`、`catalogFavoriteGroups`、`catalogTags`、`catalogFavoriteGroupMeta`、`catalogRecent`、`catalogPlayQueue`、`catalogChartPlays`、`catalogQualityMarks`、`catalogSearchHistory`、`catalogFilters`、`catalogIntakeHistory`、`catalogIntakeSettings`、`catalogTheme`、`catalogDisplayMode`、`catalogPwaGuideSeen`）打包成单个 JSON 文件导出（`catalog_backup_YYYYMMDD-HHMM.json`，结构 `{ app: "铃声档案馆", kind: "catalogBackup", version: 1, exported_at, index_generated_at, index: { packages, audio, subpackages }, key_count, keys, counts, missing, data }`；`data` 里是各键的原始字符串，未设置的键记在 `missing`；**不含索引数据与原音频文件**）。面板显示本机已存键数 / 收藏 / 标签映射 / 质量标记 / 预计备份大小与 14 键明细表；导入时先校验（非法 JSON、顶层不是对象、`kind` 不符、版本高于当前页面、缺少 `data`、没有可恢复项都会给出中文原因并拒绝），通过后显示「预览」对照表（本机现有 vs 备份内容，备份不含 / 校验未通过的键单独标注，未知键与校验未通过的键在警告行列出并忽略），再由用户选择：**覆盖恢复**（按备份原文写入；本机有而备份没有的键会被清空；校验未通过的键既不写入也不清空；有二次确认）或 **合并恢复（保留本机）**（收藏按 key 并集；分组 / 颜色 / 排序只补缺；标签只给当前已收藏的条目补、不覆盖已有并遵守每条 ≤8 / 全套 ≤80；最近播放取并集按时间倒序保留 40 条；播放队列仅本机为空时采用；质量标记只补未标记的 target；搜索历史、已保存筛选、入库记录追加去重；入库设置 / 主题 / 显示模式 / 安装指引仅本机未设置时采用）。恢复后立即刷新界面：主题 / 显示模式即时生效，质量标记筛选条、队列、入库向导、收藏筛选同步更新。全程只读写本机 `localStorage`，不写入索引、不改动 `D:\铃声音效合集` 或 `index/`；恢复前建议先导出当前状态留底。
 - **新包入库向导**：见上文「入库流程」。
 - **本地服务状态面板**：顶部状态灯显示本地/局域网/离线，点开可看 PID、端口、启动时间、运行时长、局域网地址，并一键开关/重启/停止服务或复制访问地址；面板内新增**素材库目录（试听来源）**行（第 22 项：当前目录、默认/自定义/不可用胶囊、「浏览…」「输入路径」「恢复默认」按钮、不可用原因与提示）与**诊断与反馈**行（第 23 项：「导出诊断报告」按钮 → POST `/__service {action:"diag"}`，按钮下方显示结果与文件名、toast 提示；只读采集不联网）；局域网模式下面板内直接显示**手机访问二维码**（含扫码步骤、收起/展开、下载 SVG / 下载 PNG），非局域网时显示开启提示；地址 `#svc=1` 可直达该面板（托盘菜单即用此入口）；30 秒轮询只刷新运行时长等文字，不重建面板与二维码（素材库行状态变化时才局部重建）。配合托盘图标、开机自启与 `qr` 子命令使用。
@@ -455,20 +501,21 @@ python tools/validate_catalog.py
 
 ## 开发约定
 
+- 在项目根目录依次运行 `python -m unittest discover tests -v` 和 `node tests/frontend/run.js` 即可执行回归测试，无需安装第三方依赖或准备素材库，本地存在 `index/` 时还会只读核对完整索引。
 - 只改 `templates/`，改完跑 `node --check templates/catalog.js`、`python tools/build_catalog.py`、`python tools/validate_catalog.py`（`errors` 必须为空）；不要手改 `index/` 产物。
-- **素材库目录配置**（第 22 项）唯一来源是 `tools/catalog_library.py`：服务端（`serve_catalog.py`）、管理脚本（`catalog_service.py`）、托盘（`catalog_tray.py`）、exe 入口（`exe_entry.py`）、开发脚本（`validate_catalog` / `catalog_fp` / `import_package`）都通过它读写 `<数据目录>\library.json`（第 28 项起数据目录由 `catalog_paths.DATA_DIR` 给出：源码运行工作区 `.workbuddy\`，打包版 `%LOCALAPPDATA%\RingtoneArchive\`；不再有 `.workbuddy` 子层），不要在别处硬编码 `D:\铃声音效合集` 或直接写该 JSON；`serve_catalog.py` 的 `SOURCE_ROOT` 现在只是启动时的初始值，运行中以 `library.json` 为准（热同步，经 `library_info()` 回显 `/__status` 的新字段）；新增 `catalog_library.py` 已加入 `build_exe.py` 的 `check_inputs` 与 `--hidden-import`，打包时别漏。
+- 新的目录参数和默认值统一在 `tools/catalog_paths.py` 中定义。`tools/catalog_library.py` 负责持久配置的保存、重置和校验。服务的 `/__status` 返回实际目录、来源与可用状态。
 - **诊断 / 反馈报告**（第 23 项）唯一来源是 `tools/catalog_diag.py`：`gather()` 只读采集（版本、环境、服务状态、素材库目录、ffmpeg/合成器、索引摘要、浏览器/WebView2、日志尾部、`RINGTONE_*`），`quick_summary()` 4 行摘要，`build_report()` 10 节文本，`export_report()` 写 `<数据目录>\catalog_diag_YYYYMMDD-HHMM.txt`（源码运行 `.workbuddy\`，打包版 `%LOCALAPPDATA%\RingtoneArchive\`）并返回 `(路径, 摘要)`；`catalog_service.py diag`、`catalog_tray.py` 的 `ID_DIAG/do_diag`、`serve_catalog.py` 的 `serve_diag_action`（`POST /__service {action:"diag"}`）三处都调它，不要在别处另写采集逻辑或报告格式；它只允许访问 `127.0.0.1` 的 `/__status`，不得联网、不得改配置/重启服务；报告里的「监听端口」取自 `catalog_service.current_port()`（第 28 项起 8765 被占可能是 8766 等）。新增 `catalog_diag.py` 已加入 `build_exe.py` 的 `check_inputs` 与 `--hidden-import`，打包时别漏。
 - **绿色版分享包**（第 24 项）唯一构建入口是 `tools/build_release_zip.py`（`python tools/build_release_zip.py`；`--check` 只查输入；`--out` 指定输出）：版本号只从 `tools/exe_entry.py` 的 `VERSION` 读，统计只从 `index/catalog_data.js` 的 `stats` 读，**第 28 项起取 `dist/RingtoneArchive/`（exe + `_internal/` 全部文件，逐文件写进 `SHA256SUMS.txt` 并以流式 `ZIP_DEFLATED` 写入 zip）**，不要再写回 `dist/RingtoneArchive.exe` 单文件；`使用说明.txt` 里的 `@@EXE_BYTES@@`/`@@EXE_SHA@@` 与新占位符 `@@APP_BYTES@@`/`@@APP_MB@@`（整个目录总大小）由 `readme_text()` 替换，改 exe 后要重新生成 zip，使说明、`SHA256SUMS.txt` 都与新产物一致；zip 不打包 `dist/.workbuddy/`；新增/替换截图素材放 `.workbuddy/shots/` 并在 `build_release_zip.py` 的 `SHOTS` 里登记（同时另存一份到 `dist/.workbuddy/shots/` 作回退）。
 - **安装包**（第 29 项）唯一构建入口是 `tools/build_installer.py`（`python tools/build_installer.py`；`--check` 只查输入；`--out` 指定输出），安装向导脚本是 `tools/installer.iss`（**必须 UTF-8 带 BOM + CRLF**，否则中文乱码），语言文件 `tools/inno/ChineseSimplified.isl`（CRLF、无 BOM；来自 Inno Setup 官方仓库 `Files/Languages/Unofficial/ChineseSimplified.isl`，6.7 新增的键由 `compiler:Default.isl,{#LangFile}` 英文补齐）。版本号只从 `tools/exe_entry.py` 的 `VERSION` 读（ISCC `/DAppVersion=`），AppId 固定 `D0D1D7C4-378B-4C7C-A7B4-CEEB9294242D`（`build_installer.py` 的 `APP_ID` 与 `installer.iss` 的 `AppGuid` 默认值要一致；`[Setup]` 里 `AppId={{{#AppGuid}}` 的三个 `{` 是「转义 + 宏」，`[Code]` 里 `UninstallSubKey` 用 `'{' + '{#AppGuid}' + '}_is1'` 拼接，不要直接写 `{{#AppGuid}`）；升级停旧进程靠 `PrepareToInstall` 调 `RingtoneArchive.exe stop` + `taskkill`，**不要改回 Restart Manager**（`CloseApplications=no`，多进程结构关不掉会卡住静默升级）；卸载数据目录与第 28 项 `catalog_paths.DATA_DIR` 一致（`%LOCALAPPDATA%\RingtoneArchive`），改数据目录要同步改 `[Code]` 的 `DelTree(ExpandConstant('{localappdata}\RingtoneArchive'), ...)`；改 `installer.iss` 或语言文件后重新 `python tools/build_installer.py` 并复核 `BOM=True / LF-only=0`。
 - **系统 / 品牌 / 分类封面**（第 40 项）：唯一生成入口是 `tools/build_covers.py`（Pillow 构建时生成 → `index/covers/*.webp` + `index/covers_map.json`；统一原创模板 `render_cover()`：中性渐变 + 原创声波柱 + 纯文字名称 + 非官方标注；色板固定在脚本内，按名字哈希取色）。**合规红线**：不得引入品牌官方 Logo、官方宣传图 / 产品图，也不得按品牌专属配色 / 官方字体仿制（见 `NOTICE.md`）；`build_catalog.py` 只把 `covers_map.json` 读进 `catalog_data.js` 的 `covers`；前端取图顺序固定为 packages → families → brands → kinds（`coverSrcForPackage()`），不要在前端手写图片路径或外链图片；新增系统家族 / 品牌后跑一次 `build_covers.py`（默认补缺），前端缺图自动回退文字渐变。
 - **热门铃声榜**（第 39 项）：唯一数据入口是 `tools/charts_seed.json` + `tools/build_charts.py`（`index/charts.json` 是生成物，不要手改）；覆盖度口径固定为「品牌（或 `match.brands` 列出的多品牌）+ 文件名正则命中的整包数（按包去重，可选 `match.dir` 目录过滤）」，热度公式与 `build_charts.py` 文件头及前端 `renderCharts()` 的说明保持一致；新增条目必须给代表版本引用（`pkg` / `file` / 可选 `sub`）与 `evidence` 的 http(s) 链接，种子校验失败会退出；前端只读 `C.charts`，不改索引、不改原始合集；UI 与文档只写「本地参考榜 / 编辑热度 + 合集覆盖 + 本机常听」，不得写成「全网热榜 / 播放量第一」等误导表述。
-- **一次性数据脚本**（第 36 项）：`year_research.py`、`build_year_supplement.py`、`build_year_quality.py`、`build_split_supplement.py`、`build_entry_cleanup.py`、`build_batches.py` 已归档到 `tools/legacy/`（脚本内 `HERE` 用三层 `dirname` 回到工作区根；`build_year_supplement.SRC` 指向同目录 `year_research.py`；`build_year_quality._OV_FILE` 指向上一层 `tools/year_quality_overrides.json`；`import_package.py` 仍按 `tools/legacy/...` 顺序调用它们，不要移回 `tools/`）。`year_quality_overrides.json` 因 `build_catalog.py` 直接读取而保留在 `tools/`。`templates/catalog.js` 里未用声明 `BK_KEY` / `BK_PENDING_NAME` 已不存在，第 36 项另删了未用的 `PLAYABLE_FORMATS` 与 `intakeDrop`。
+- `tools/legacy/` 的年份工具优先读取所选目录中的 `year_hints.json`，缺少基表时可用同目录的 `year_hints_v2.json` 和核查记录。只对当前包号和路径匹配的历史条目应用研究补录。入库时先生成包级索引，再按已有年份表决定是否执行历史年份流程，随后拆包、生成网页、导出核查清单与批次，最后校验。
 - **打包冒烟**（第 37 项）：每次 `python tools/build_exe.py` / `build_installer.py` 产出新包后跑 `python tools/smoke_exe.py`（默认测 `dist/RingtoneArchive/RingtoneArchive.exe`；`--exe` 可指向安装目录里的 exe 或任意 onedir 产物；`--keep-temp` 保留临时数据目录、`-v` 打印调用输出）；34 项全过打印 `SMOKE OK 34/34`、退出码 0。脚本把子进程 `LOCALAPPDATA` 指到 `%TEMP%\ringtone_smoke_<随机>`，打包版数据目录随之落到临时目录，不碰真实 `%LOCALAPPDATA%\RingtoneArchive`；`autostart` 检查会临时写 `HKCU\...\Run\RingtoneArchiveCatalog`，结束（含中途失败）一律还原为运行前的值。
 - **版本号与发版**（第 38 项）：版本号唯一来源是 `tools/exe_entry.py` 的 `VERSION`（SemVer `主.次.修订`）；`build_release_zip.py` 与 `build_installer.py` 都从它读取（安装包经 ISCC `/DAppVersion=` 传入），不要在脚本里另写版本号；`tools/installer.iss` 的 `#define AppVersion` 只是不经 `build_installer.py` 直接编译 iss 时的兜底，升版本时一并改。`AppId` / `AppGuid` 固定不变（覆盖升级与卸载识别依赖它），不要随版本改。发版顺序：改 `VERSION`（+ iss 兜底）→ `CHANGELOG.md` 顶部追加版本条目 → 若改模板则 `python tools/build_catalog.py` → `python tools/build_exe.py` → `python tools/build_release_zip.py` → `python tools/build_installer.py` → `python tools/smoke_exe.py`（安装包另做静默安装冒烟）→ `python tools/validate_catalog.py`。
 - **自动更新检查**（第 31 项）唯一来源是 `tools/catalog_update.py`（`check_update(force=False)`；缓存 `<数据目录>/update_check.json`；失败一律 `ok=False` 不抛异常；仓库常量 `REPO_DEFAULT` 与 `RINGTONE_UPDATE_*` 环境变量见上文「自动更新检查」）：页面只通过 `GET /__update` 取结果，托盘只调 `check_update`，不要在别处再写版本比较或直连 GitHub；发布新版本时把 Release 的 tag 写成 `v<版本号>`（与 `exe_entry.VERSION` 一致）。
 - **WebView2 应用窗口**（第 27 项）唯一入口是 `tools/app_window.py`：`AppWindow`（`start()/_init_webview()/_after_ready()/show()/hide()/close()/_proc()`）+ `WindowHost`（`show()/poll()/close()`，供 `catalog_tray.Tray._app_host()/_pump_app()` 在同一线程同一消息循环里调用）+ 独立进程 `main()`（`python tools/app_window.py --url URL [--exit-on-close]`，stdout `OK <hwnd>` → `READY`/`FAIL <reason>`，退出码 0/3）；跨进程：`find_window()` / `activate_existing(url)`（WM_COPYDATA `CDS_WINDOW_NAV=0x2701`）/ `send_open_to_tray(url)`（`CDS_TRAY_OPEN=0x2702`，托盘窗口过程转发）/ `wait_window(timeout, since)` / `write_status()` / `read_status()`；`exe_entry._open_app_window(url, since)` 负责「等托盘窗口 → 激活已有窗口或请托盘建窗 → 等窗口可见或状态文件失败」，失败回退 `_browser(url)`；`catalog_tray.open_app(url)` 用于托盘菜单/左键，窗口不可用时回退 `open_url(url)`。**三条硬规则**：① WNDPROC / COM 回调里禁止直接调 COM 或 `pump_once`（WebView2 同步回灌消息，CPython 3.13 会在 ctypes 回调嵌套下报 `_PyThreadState_Attach: non-NULL old thread state` 致命错误）——一律 `_defer(fn)` 投递到消息循环顶层 `flush()`；② 回调参数 `env` / `controller` 只在回调期间有效，必须 `_addref` 自己持有一份，`close()` 时 `_release`；③ 窗口类 `RingtoneArchiveAppWnd` 只注册一次、WNDPROC 固定为模块级 `_dispatch_proc` 按 `_ACTIVE_APP` 转发（兼容重试会新建 `AppWindow` 实例；若每次实例各注册一个 WNDPROC，类已存在 1410 时新窗口消息仍发给旧实例，旧实例已 `_failed=True` 导致 `WM_CLOSE` 被当失败退出、窗口关不掉）。改 vtable 索引或 IID 只改 `app_window.py` 顶部常量区（`idx = 3 + 头文件方法序号`）；改完必须跑源码模式 e2e（默认动作出窗 / `WM_CLOSE` 隐藏 / 再次启动还原 / `stop` 全退 / `RINGTONE_WEBVIEW2=0` 回退 `--app` / `RINGTONE_NO_BROWSER=1` 不建窗）并重建 exe + zip。
 - **`--app` 独立窗口**（第 26 项）唯一入口是 `tools/exe_entry.py` 的 `_browser()`：`_find_chromium()`（`RINGTONE_BROWSER` → 默认浏览器类型 → Chrome → Edge；安装目录 + App Paths 注册表）、`_default_browser_kind()`、`_reg_app_path()`、`_launch_cwd()`；exe 默认动作与 `catalog_tray.open_url()`（托盘「打开目录页」/「打开手机访问地址」）都走它，不要另写 `webbrowser.open` / `os.startfile`；`--app` 启动失败（`OSError`）或找不到 Chromium 必须回退系统默认浏览器；`RINGTONE_APP_WINDOW=0` / `RINGTONE_BROWSER=default` / `RINGTONE_NO_BROWSER=1` 三个开关的行为要保持：禁用窗口、强制默认浏览器、只打印地址。
 - 仅使用 Python 标准库；前端不引 CDN，保持纯静态离线可用；`localStorage` 键名沿用 `catalogXxx` 风格。唯一的可选外部依赖是 ffmpeg（用于 amr / wma / aiff / ape / qcp 内存转码，缺失时自动降级，不影响其余功能）；`numpy` 仅作合成器可选加速，缺失自动回退纯 Python。**打包相关（第 28 项）**：`tools/exe_entry.py` 是 exe 的唯一入口，`tools/build_exe.py` 负责生成 `dist/RingtoneArchive/RingtoneArchive.exe` + `_internal/`（PyInstaller `--onedir`；构建依赖 PyInstaller，运行时不依赖）；**路径唯一来源是 `tools/catalog_paths.py`（`SITE_ROOT` / `DATA_ROOT` / `DATA_DIR`）**，`catalog_service.py` / `serve_catalog.py` / `catalog_tray.py` / `catalog_library.py` / `catalog_diag.py` / `catalog_qr.py` / `exe_entry.py` / `app_window.py` 都从它取站点根与数据目录（源码运行：`SITE_ROOT`=工作区根、`DATA_DIR`=工作区 `.workbuddy`；打包版：`SITE_ROOT`=`sys._MEIPASS`=`_internal`、`DATA_DIR`=`%LOCALAPPDATA%\RingtoneArchive`），**不要再在别处写 `sys._MEIPASS` 或 `.workbuddy` 路径拼接**；新增模块用 `sys.path.append(脚本目录)` 后 `import catalog_paths`，并加入 `build_exe.py` 的 `check_inputs` 与 `--hidden-import catalog_paths`。子进程必须用 `child_env()` 清 `_PYI_*` 环境变量，否则会复用父进程的 `_MEIPASS` 并在父进程退出后 404。**端口唯一来源是 `catalog_service.current_port()`**（读状态文件 `port`，没有则 8765）与 `pick_port()`/`port_open()`/`local_url()`/`lan_url()`；新增任何访问本地服务的代码都不要写死 8765（托盘 `post_service`/`snapshot`、`exe_entry._wait_port`、`catalog_qr.default_text`、`catalog_diag.gather`、`app_window._is_local_service_url` 都是现成例子），`serve_catalog.py` 首次绑定失败会向后找空闲端口并 `write_state`。前端 `templates/catalog.js` 的 `LOCAL_SERVICE_ORIGIN`（同源优先、兜底 `http://127.0.0.1:8765`）不要改回 `location.port === "8765"`。exe 是 `--windowed`（GUI 子系统）：改 `tools/exe_entry.py` 的 `_attach_console()` 时注意旧单文件 bootloader 会派生一层进程，父进程是同 exe 的 bootloader（没有控制台），必须沿 `_parent_pids()` 父进程链逐个 `AttachConsole(pid)`；改 `catalog_service.stop()` 时保持 `close_tray=True` 只在命令行 `stop` 用，`restart` / `lan` 只停服务不动托盘。**第 30 项起 ffmpeg 为可选组件**：`build_exe.py` 保持 `--exclude-module imageio_ffmpeg`，不要把 ffmpeg 打回主包；`find_ffmpeg()` / `_detect_ffmpeg()` 的查找顺序固定为 `RINGTONE_FFMPEG` → PATH → `catalog_paths.find_optional_ffmpeg()`（`<程序目录>\ffmpeg\`、`<数据目录>\ffmpeg\`、`<站点根>\ffmpeg\`）→ `imageio_ffmpeg`，改一处要同步另一处；新增依赖 ffmpeg 的功能先判断 `FFMPEG` 是否为空并给出降级提示。
-- 不修改 `D:\铃声音效合集` 与旧工作区 `2026-12-21-16-35-19`。
+- 运行测试使用临时 ZIP 和独立索引目录。保留现有包号与空号，切勿把个人素材库当作测试写入目标。
 - 测试完把服务切回本机模式并 `stop`（或至少 `lan off`）；`.workbuddy/` 是项目数据，不要删除。exe 自测用 `RINGTONE_NO_BROWSER=1` + `RINGTONE_NO_MSGBOX=1` 无人值守跑默认动作，跑完 `RingtoneArchive.exe stop` 并确认 `%TEMP%\_MEI*` 已清空（第 28 项 onedir 版本就不产生 `_MEI*`）。第 27/28 项 e2e 自测时另把 `RINGTONE_APP_DEBUG=1`、`RINGTONE_WEBVIEW2_DATA`、`RINGTONE_APP_GEOM` 指到临时目录，跑完删除 `%LOCALAPPDATA%\RingtoneArchive\`（测试残留的数据目录：状态/日志/诊断/WebView2 profile/`app_window_compat.json`——本机探测结果不要当交付物留在工作区或分享包里）与 `.workbuddy/_pNN` 临时测试目录；**不要在 `dist/RingtoneArchive/` 或 `_internal/` 下留 `.workbuddy`**。安装包自测（第 29 项）用 `/SILENT /DIR=<临时目录>` 装到 `.workbuddy\_pNN` 下，卸载后清 `%TEMP%\is-*.tmp` 与 `%LOCALAPPDATA%\RingtoneArchive`，不要在真实默认目录留下安装；Inno 临时目录 `%TEMP%\is-*.tmp` 被杀进程后可能残留，可直接删。
 - 过程资料与后续任务见 `.workbuddy/task_plan.md`、`.workbuddy/roadmap_progress.md`、`.workbuddy/memory/`。
