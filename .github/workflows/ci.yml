@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: 安装 Node（仅用于 node --check）
+      - name: 安装 Node
         uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -31,3 +31,10 @@ jobs:
 
       - name: 前端脚本语法检查
         run: node --check templates/catalog.js
+
+      - name: Python 与前端回归测试
+        shell: pwsh
+        run: |
+          python -m unittest discover tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/frontend/run.js
