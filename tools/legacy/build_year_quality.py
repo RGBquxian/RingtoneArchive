@@ -6,14 +6,14 @@
   2) 用 OVERRIDES 表人工修正「entry 兜底错配 / os_est 核实」等错值（覆盖到 v2 与 research）；
   3) 生成 index/year_quality.json：审计结论 + 三块清单（留空 / os_est / low+冲突）+ 计数对比。
 
-原则：原包与旧工作区只读；错误项给出公开出处；判不了的如实标 low 并说明。
+原则：原始素材只读；错误项给出公开出处；判不了的如实标 low 并说明。
 """
 import os, json, re, collections
 
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT = os.path.join(HERE, "index")
-V2 = os.path.join(OUT, "year_hints_v2.json")
-RES = os.path.join(OUT, "year_research.json")
+if __package__:
+    from ._config import paths
+else:
+    from _config import paths
 
 # ---- 人工修正表：id -> {y|r, c, src, ev}（优先级：覆盖 v2 与 research 记录）----
 _OV_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "year_quality_overrides.json")
@@ -39,7 +39,7 @@ NOTES = {
 }
 
 
-def load_v2():
+def load_v2(V2):
     with open(V2, encoding="utf-8") as f:
         return json.load(f)
 
@@ -71,11 +71,14 @@ OS_EST_REVIEW = {
 }
 
 
-def main():
-    v2 = load_v2()
+def main(argv=None):
+    OUT = paths.parse_paths("检查所选目录的年份质量", argv).index_dir
+    V2 = os.path.join(OUT, "year_hints_v2.json")
+    RES = os.path.join(OUT, "year_research.json")
+    v2 = load_v2(V2)
     hp = v2["packages"]
     hs = v2.get("subpackages", {})
-    res = json.load(open(RES, encoding="utf-8"))
+    res = paths.read_json(RES)
     recs = {r["id"]: r for r in res["records"]}
 
     # 名称表（v2 不含 name，用 research/子包 记录补）
@@ -83,7 +86,8 @@ def main():
     # 非 research 记录（原 entry 兜底项）：从 catalog_data.js 取显示名
     _cat = os.path.join(OUT, "catalog_data.js")
     if os.path.exists(_cat):
-        _t = open(_cat, encoding="utf-8").read()
+        with open(_cat, encoding="utf-8") as fh:
+            _t = fh.read()
         _t = _t[_t.index("{"):].rstrip().rstrip(";")
         _cd = json.loads(_t)
         for _x in _cd.get("packages", []) + _cd.get("subpackages", []):
@@ -132,8 +136,8 @@ def main():
     # ---- 1) 覆盖完整性自查 ----
     from collections import Counter
     pkg_with = sum(1 for v in hp.values())
-    pkg_no = 1110 - pkg_with
-    # 41 留空是否都在 research leave
+    pkg_no = len(paths.load_index(OUT)["packages"]) - pkg_with
+    # 年份留空是否都在 research leave
     leave_ids = [r["id"] for r in res["records"] if r["kind"] == "leave" and r["id"] not in OVERRIDES]
     # os_est 是否都在 v2 中保留
     os_est_ids = sorted([k for k, v in hp.items() if v.get("src") == "os_est"]) + \
@@ -172,7 +176,7 @@ def main():
         json.dump(res, f, ensure_ascii=False, indent=1)
 
     # ---- 可读版 md ----
-    L = ["# 年份数据质量核查（41 留空 / os_est 核实 / low 与冲突复核）", "",
+    L = ["# 年份数据质量核查（年份留空 / os_est 核实 / low 与冲突复核）", "",
          f"生成时间：{doc['generated_at']}", "",
          "## 结论概览", "",
          f"- 有年份提示：{doc['summary']['pkg_with_hint']} 包（留空 {doc['summary']['pkg_no_hint']}）",
