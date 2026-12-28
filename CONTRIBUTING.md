@@ -19,10 +19,10 @@
 
 - Windows 10 / 11 x64（源码本身主要是 Python，但部分工具依赖 Windows）；
 - Python 3.10+（主要用 **标准库**，没有 `requirements.txt`）；`Pillow` 仅在生成封面 / 图标时可选，`numpy` 仅加速合成 / 封面；
-- Node.js 仅用于 `node --check templates/catalog.js`（不是运行时依赖）；
+- Node.js 用于前端语法检查与回归测试。
 - 打包相关：PyInstaller（exe）、Inno Setup 6（安装包）——只有维护者发版时才需要。
 
-> 说明：仓库公开 `tools/` 与 `templates/`；`index/`（生成的目录页与数据）、`dist/`（发布产物）、`.workbuddy/`（作者本地记录）不进仓库，可运行版本见 [Releases](https://github.com/RGBquxian/RingtoneArchive/releases)。部分脚本的默认路径指向作者本机（如 `tools/catalog_paths.py` 等），二次开发时按需修改。
+源码仓库提供 `tools/`、`templates/` 和 `tests/`。`index/` 含本机原始输入、补充表和生成产物，与 `dist/`、`.workbuddy/` 一样不提交。首次构建请按 [README 快速开始](README.md#快速开始) 操作。通过 `--index-dir` 和 `--source-root` 指定目录，换电脑无需改源码。
 
 ## 代码结构
 
@@ -40,7 +40,9 @@
 
 ```bash
 python tools/ci_check.py            # Python 编译 / JSON / 必需文件（CI 同款）
-node --check templates/catalog.js   # 改了 templates/catalog.js 时
+node --check templates/catalog.js
+python -m unittest discover tests -v
+node tests/frontend/run.js
 
 # 改了 templates/ 且本机有 index/ 构建输入时：
 python tools/build_catalog.py
