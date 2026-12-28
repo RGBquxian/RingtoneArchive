@@ -38,10 +38,17 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import sys
 import time
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if __package__:
+    from . import catalog_paths as paths, release_guard as guard
+else:
+    import catalog_paths as paths
+    import release_guard as guard
+
+HERE = paths.SITE_ROOT
 TOOLS = os.path.join(HERE, "tools")
 DIST = os.path.join(HERE, "dist")
 APP_DIR = os.path.join(DIST, "RingtoneArchive")
@@ -51,7 +58,6 @@ ENTRY = os.path.join(TOOLS, "exe_entry.py")
 ISS = os.path.join(TOOLS, "installer.iss")
 LANG_FILE = os.path.join(TOOLS, "inno", "ChineseSimplified.isl")
 ICON_FILE = os.path.join(HERE, "build", "ringtone_archive.ico")
-ICON_PNG = os.path.join(HERE, "index", "icon-512.png")
 OUT_DEFAULT = os.path.join(DIST, "RingtoneArchiveSetup.exe")
 # 安装包 AppId（与 tools/installer.iss 默认值一致；改这里要同步改 iss）
 APP_ID = "D0D1D7C4-378B-4C7C-A7B4-CEEB9294242D"
@@ -101,7 +107,7 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def check_inputs(need_iscc=True):
+def check_inputs(need_iscc=True, directory=None):
     """检查生成安装包需要的输入；返回缺失项列表（空 = 齐全）。"""
     missing = []
     if not os.path.isfile(EXE):
@@ -116,7 +122,21 @@ def check_inputs(need_iscc=True):
         missing.append(ENTRY + "（读不到 VERSION）")
     if need_iscc and not find_iscc():
         missing.append("ISCC.exe（Inno Setup 6 未安装；可 winget install JRSoftware.InnoSetup，或到 https://jrsoftware.org/isdl.php 下载）")
+    if os.path.isdir(paths.index_dir(directory)):
+        guard.append_errors(missing, guard.check_source, paths.index_dir(directory))
+    guard.append_errors(missing, guard.app_files, APP_DIR)
     return missing
+
+
+def installer_files(directory):
+    """生成逐文件 Inno 指令，不递归匹配目录，后加文件也不会自动入包。"""
+    lines = []
+    for rel in guard.app_files(directory):
+        src = rel.replace("/", "\\")
+        folder = src.rpartition("\\")[0]
+        dest = "{app}" + ("\\" + folder if folder else "")
+        lines.append('Source: "{#AppSrcDir}\\%s"; DestDir: "%s"; Flags: ignoreversion' % (src, dest))
+    return "\n".join(lines) + "\n"
 
 
 def _dir_size(path):
@@ -130,10 +150,11 @@ def _dir_size(path):
     return total
 
 
-def _icon_for_build():
+def _icon_for_build(directory=None):
     """安装包图标：优先 build/ringtone_archive.ico；没有时用 Pillow 从 index/icon-512.png 现生成；都不行返回 ''（用 Inno 默认图标）。"""
     if os.path.isfile(ICON_FILE):
         return ICON_FILE
+    ICON_PNG = os.path.join(paths.index_dir(directory), "icon-512.png")
     if not os.path.isfile(ICON_PNG):
         return ""
     try:
@@ -147,11 +168,11 @@ def _icon_for_build():
         return ""
 
 
-def build(out_path=None):
+def build(out_path=None, directory=None):
     t0 = time.time()
-    missing = check_inputs(need_iscc=True)
+    missing = check_inputs(need_iscc=True, directory=directory)
     if missing:
-        print("缺少生成安装包需要的依赖/输入：")
+        print("安装包检查未通过：")
         for m in missing:
             print("  -", m)
         if any("ISCC" in m for m in missing):
@@ -167,7 +188,7 @@ def build(out_path=None):
     # Inno 的输出名固定取 [Setup] 的 OutputBaseFilename（RingtoneArchiveSetup.exe）写到 OutputDir；
     # 要换输出位置时用 /O 指定目录（文件名仍为 RingtoneArchiveSetup.exe），随后移动到 out。
     out_dir_arg = out_dir
-    icon = _icon_for_build()
+    icon = _icon_for_build(directory)
     cmd = [
         iscc,
         "/Q",                      # 安静输出（只打印错误与汇总）
@@ -180,9 +201,13 @@ def build(out_path=None):
     ]
     if icon:
         cmd.append("/DIconFile=" + icon)
-    cmd.append(ISS)
-    print("ISCC:", " ".join('"%s"' % c if " " in c else c for c in cmd))
-    r = subprocess.run(cmd, cwd=HERE)
+    with tempfile.TemporaryDirectory(prefix="installer-files-", dir=HERE) as work:
+        manifest = os.path.join(work, "verified-files.iss")
+        with open(manifest, "w", encoding="utf-8-sig") as f:
+            f.write(installer_files(APP_DIR))
+        cmd += ["/DAppFileList=" + manifest, ISS]
+        print("ISCC:", " ".join('"%s"' % c if " " in c else c for c in cmd))
+        r = subprocess.run(cmd, cwd=HERE)
     if r.returncode != 0:
         print("ISCC 编译失败，退出码 %s" % r.returncode)
         return r.returncode
@@ -217,18 +242,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="生成 Windows 安装向导（Inno Setup 6；输出 dist/RingtoneArchiveSetup.exe）")
     parser.add_argument("--check", action="store_true", help="只检查 ISCC 与输入是否齐全，不编译")
     parser.add_argument("--out", default=None, help="输出 exe 路径（默认 dist/RingtoneArchiveSetup.exe）")
-    ns = parser.parse_args(argv)
+    ns = paths.add_arguments(parser).parse_args(argv)
     if ns.check:
-        missing = check_inputs(need_iscc=True)
+        missing = check_inputs(need_iscc=True, directory=ns.index_dir)
         if missing:
-            print("缺少：")
+            print("构建检查未通过：")
             for m in missing:
                 print("  -", m)
             return 1
         iscc = find_iscc()
         print("输入齐全：ISCC = %s；%s（v%s）；_internal/ 存在；语言文件与图标可用。" % (iscc, EXE, app_version()))
         return 0
-    return build(out_path=ns.out)
+    return build(out_path=ns.out, directory=ns.index_dir)
 
 
 if __name__ == "__main__":
