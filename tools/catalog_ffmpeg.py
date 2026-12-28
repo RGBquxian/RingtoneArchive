@@ -1,214 +1,319 @@
 # -*- coding: utf-8 -*-
-"""第 30 项延伸：按需下载 ffmpeg（可选组件）——供 amr / wma / aiff / ape / qcp 转码试听。
+"""FFmpeg 可选组件。只管理本应用校验后安装的副本，外部安装只改变使用偏好。
 
-背景：第 30 项起打包版不再自带 ffmpeg（imageio_ffmpeg 约 100 MB 移出主包），缺 ffmpeg 时这 6 类
-（约 3%）降级为不可试听，其余 97% 照常。本模块提供「按需下载」：从 gyan.dev 的稳定 release 地址
-下载 Windows essentials 版 zip（约 113 MB，内含 ffmpeg-*/bin/ffmpeg.exe），纯标准库解压出
-ffmpeg.exe 放到可选组件目录（见 catalog_paths.optional_ffmpeg_dirs：优先 <数据目录>\\ffmpeg\\），
-下载完成后服务无需重启即可使用（serve_catalog 会重新探测，见 refresh_ffmpeg）。
-
-命令行：
-  python tools/catalog_ffmpeg.py status      # 是否已检测到 ffmpeg / 路径 / 来源
-  python tools/catalog_ffmpeg.py download    # 下载并安装到可选组件目录（约 113 MB，需联网）
-  python tools/catalog_ffmpeg.py remove      # 删除可选组件目录里的 ffmpeg.exe（仅删本模块下载的）
-
-环境变量：
-  RINGTONE_FFMPEG_URL=<完整 URL>   覆盖下载地址（镜像 / 自测用）
-  RINGTONE_FFMPEG_OFFLINE=1        禁止联网下载（只做本地状态检查）
-
-安全：只下载到用户数据目录/程序目录的 ffmpeg 子目录；不执行下载的文件；校验 zip 内条目名不含
-绝对路径 / ..；解压后只取 ffmpeg.exe（不落盘其它文件）。
+python tools/catalog_ffmpeg.py status|download|remove|enable
+RINGTONE_FFMPEG_OFFLINE=1 禁止下载。HTTPS 镜像也必须提供完全相同的固定版本。
 """
-import io
+import argparse
+import hashlib
+import json
 import os
+from pathlib import Path
 import shutil
 import stat
 import sys
 import tempfile
+import threading
+import time
+import urllib.parse
 import urllib.request
 import zipfile
-import json
-import time
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOOLS = os.path.join(HERE, "tools")
-if TOOLS not in sys.path:
-    sys.path.insert(0, TOOLS)
+if __package__:
+    from . import catalog_paths as paths, catalog_access as access
+else:
+    import catalog_paths as paths
+    import catalog_access as access
 
-DEFAULT_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+# 发布记录 https://github.com/GyanD/codexffmpeg/releases/tag/9.1 (asset 770807296)
+# 独立核对 https://github.com/microsoft/winget-pkgs/blob/master/manifests/g/Gyan/FFmpeg/Essentials/9.1/Gyan.FFmpeg.Essentials.installer.yaml
+VERSION = "9.1"
+BUILD = "ffmpeg-" + VERSION + "-essentials_build"
+DEFAULT_URL = "https://github.com/GyanD/codexffmpeg/releases/download/" + VERSION + "/" + BUILD + ".zip"
+ZIP_SIZE = 119467219
+ZIP_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+MEMBER = BUILD + "/bin/ffmpeg.exe"
+MIN_EXE = 20 * 1024 * 1024
+MAX_EXE = 384 * 1024 * 1024
+STATE_NAME = "receipt.json"
 USER_AGENT = "RingtoneArchive-FFmpegFetch"
-MAX_BYTES = 400 * 1024 * 1024  # 防止异常超大响应（正常约 113 MB）
-STATE_NAME = "ffmpeg_state.json"
+OWNER = "RingtoneArchive/ffmpeg/v1"
+_LOCK = threading.Lock()
 
 
-def _paths():
-    import catalog_paths
-    return catalog_paths
+def _base():
+    return Path(paths.managed_ffmpeg_dir())
+
+
+def _dir():
+    return _base() / VERSION
+
+
+def _target():
+    return _dir() / "bin" / "ffmpeg.exe"
 
 
 def _state_file():
-    try:
-        import catalog_paths
-        return os.path.join(catalog_paths.DATA_DIR, STATE_NAME)
-    except Exception:
-        return os.path.join(HERE, ".workbuddy", STATE_NAME)
+    return _dir() / STATE_NAME
+
+
+def _preference():
+    return _base() / "preferences.json"
+
+
+def _safe(path):
+    return path.is_absolute() and path.resolve() == path and not path.is_symlink()
+
+
+def _regular(path):
+    if not _safe(path):
+        return False
+    st = path.lstat()
+    return stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+
+
+def _hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _load_state():
+    """没有可核验收据时，旧版路径、手动文件、被替换的组件一律不归应用所有。"""
+    receipt, target = _state_file(), _target()
     try:
-        with open(_state_file(), encoding="utf-8") as fh:
-            v = json.load(fh)
-        return v if isinstance(v, dict) else {}
-    except Exception:
+        if not _regular(receipt) or receipt.stat().st_size > 8192 or not _regular(target):
+            return {}
+        info = json.loads(receipt.read_text(encoding="utf-8"))
+        st = target.stat()
+        required = {"owner": OWNER, "version": VERSION, "path": str(target), "size": st.st_size,
+                    "archive_sha256": ZIP_SHA256, "archive_size": ZIP_SIZE, "file_id": st.st_ino,
+                    "mtime_ns": st.st_mtime_ns}
+        if (not isinstance(info, dict) or any(info.get(k) != v for k, v in required.items())
+                or not MIN_EXE <= st.st_size <= MAX_EXE or _hash(target) != info.get("sha256")):
+            return {}
+        return info
+    except (OSError, ValueError, RuntimeError):
         return {}
 
 
-def _save_state(state):
+def _manual_disabled():
     try:
-        p = _state_file()
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        tmp = p + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(state, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, p)
-    except Exception:
-        pass
+        config = _preference()
+        if not config.exists():
+            return False
+        if not _regular(config):
+            return True
+        data = json.loads(config.read_text(encoding="utf-8"))
+        return not isinstance(data, dict) or data.get("owner") != OWNER or data.get("manual_disabled") is not False
+    except (OSError, ValueError, RuntimeError):
+        return True
+
+
+def _manual_allowed_file(value):
+    if not value or not os.path.isfile(value):
+        return False
+    # 手动发现路径不能把托管目录里未通过校验的文件重新选回来。
+    path = Path(value).absolute()
+    return not (path.is_relative_to(_base()) or path.resolve().is_relative_to(_base().resolve()))
+
+
+def _detect(owned, disabled):
+    env = (os.environ.get("RINGTONE_FFMPEG") or "").strip()
+    if env.lower() in ("0", "off", "none"):
+        return "", "环境变量已禁用"
+    if not disabled:
+        for candidate, source in ((env, "环境变量 RINGTONE_FFMPEG"), (shutil.which("ffmpeg"), "系统 PATH")):
+            if _manual_allowed_file(candidate):
+                return os.path.abspath(candidate), source
+    if owned:
+        return str(_target()), "应用托管"
+    if not disabled:
+        optional = paths.find_optional_ffmpeg()
+        if _manual_allowed_file(optional):
+            return optional, "可选组件目录"
+        try:
+            import imageio_ffmpeg
+            candidate = imageio_ffmpeg.get_ffmpeg_exe()
+            if _manual_allowed_file(candidate):
+                return candidate, "imageio_ffmpeg"
+        except Exception:
+            pass
+    return "", "已停用外部组件" if disabled else ""
+
+
+def detect():
+    return _detect(_load_state(), _manual_disabled())
 
 
 def status():
-    """当前 ffmpeg 探测状态：installed / path / source / dirs（可选组件目录）。
-
-    探测顺序与 serve_catalog.find_ffmpeg() 一致：
-      RINGTONE_FFMPEG=off/0/none 显式禁用 → 环境变量指向的文件 → PATH → 可选组件目录 → imageio_ffmpeg。
-    """
-    import catalog_paths
-    opt = catalog_paths.find_optional_ffmpeg()
-    env = (os.environ.get("RINGTONE_FFMPEG") or "").strip()
-    disabled = env.lower() in ("0", "off", "none")
-    path, source = "", ""
-    if disabled:
-        path, source = "", ""   # 显式禁用：与 serve_catalog.find_ffmpeg 返回 None 一致
-    elif env and os.path.isfile(env):
-        path, source = env, "环境变量 RINGTONE_FFMPEG"
-    else:
-        found = shutil.which("ffmpeg")
-        if found:
-            path, source = found, "系统 PATH"
-        elif opt:
-            path, source = opt, "可选组件目录"
-        else:
-            try:
-                import imageio_ffmpeg
-                exe = imageio_ffmpeg.get_ffmpeg_exe()
-                if exe and os.path.isfile(exe):
-                    path, source = exe, "imageio_ffmpeg"
-            except Exception:
-                pass
-    dirs = [d for d in catalog_paths.optional_ffmpeg_dirs()]
-    return {
-        "installed": bool(path),
-        "path": path,
-        "source": source,
-        "dirs": dirs,
-        "target_dir": dirs[0] if dirs else "",
-        "url": os.environ.get("RINGTONE_FFMPEG_URL") or DEFAULT_URL,
-        "state": _load_state(),
-    }
+    owned, disabled = _load_state(), _manual_disabled()
+    path, source = _detect(owned, disabled)
+    return dict(installed=bool(path), path=path, source=source, managed=bool(owned),
+                unverified=_dir().exists() and not owned, manual_disabled=disabled,
+                dirs=paths.optional_ffmpeg_dirs(), target_dir=str(_target().parent), url=DEFAULT_URL,
+                state=owned, version=VERSION, download_size=ZIP_SIZE)
 
 
-def _safe_extract_ffmpeg(data):
-    """从 zip 字节里取出 ffmpeg.exe 的原始字节（只看 bin/ 下、文件名 ffmpeg.exe，忽略路径穿越）。"""
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        for info in zf.infolist():
-            name = info.filename.replace("\\", "/")
-            if name.startswith("/") or ".." in name.split("/"):
-                continue
-            base = name.rsplit("/", 1)[-1].lower()
-            if base == "ffmpeg.exe":
-                return zf.read(info)
-    raise ValueError("压缩包内未找到 ffmpeg.exe")
+def _require_https(url):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ValueError("组件仅接受 HTTPS 下载地址，且不能包含账号信息")
+
+
+def _fetch(url, archive, timeout, progress_cb):
+    _require_https(url)
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    digest = hashlib.sha256()
+    total = 0
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        _require_https(resp.geturl())
+        length = resp.headers.get("Content-Length")
+        if resp.status != 200 or (length is not None and int(length) != ZIP_SIZE):
+            raise ValueError("下载响应或 ZIP 声明长度不符")
+        while True:
+            chunk = resp.read(256 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > ZIP_SIZE:
+                raise ValueError("ZIP 超过固定版本的长度")
+            digest.update(chunk)
+            archive.write(chunk)
+            if progress_cb:
+                progress_cb(total)
+    if total != ZIP_SIZE:
+        raise ValueError("下载不完整，ZIP 长度不符")
+    if digest.hexdigest() != ZIP_SHA256:
+        raise ValueError("ZIP 的 SHA-256 不匹配，拒绝解压")
+    archive.seek(0)
+
+
+def _extract(archive, out):
+    """ZIP 摘要已覆盖中央目录中的长度。再比对实际写入字节、CRC 及落盘摘要。"""
+    with zipfile.ZipFile(archive) as z:
+        members = [m for m in z.infolist() if m.filename == MEMBER]
+        if len(members) != 1:
+            raise ValueError("压缩包中指定 bin/ffmpeg.exe 不唯一或不存在")
+        entry = members[0]
+        mode = stat.S_IFMT(entry.external_attr >> 16)
+        if (mode not in (0, stat.S_IFREG) or entry.flag_bits & 1 or entry.is_dir()
+                or not MIN_EXE <= entry.file_size <= MAX_EXE):
+            raise ValueError("组件类型或大小不符")
+        total, digest = 0, hashlib.sha256()
+        with z.open(entry) as src, out.open("xb") as dst:
+            while True:
+                chunk = src.read(256 * 1024)
+                if not chunk:
+                    break
+                if not total and not chunk.startswith(b"MZ"):
+                    raise ValueError("不是 Windows 可执行文件")
+                total += len(chunk)
+                if total > entry.file_size:
+                    raise ValueError("组件超过声明长度")
+                digest.update(chunk)
+                dst.write(chunk)
+            dst.flush()
+            os.fsync(dst.fileno())
+    st = out.stat()
+    if total != entry.file_size or total != st.st_size or _hash(out) != digest.hexdigest():
+        raise ValueError("解压后长度或摘要不符")
+    return dict(sha256=digest.hexdigest(), size=total, file_id=st.st_ino, mtime_ns=st.st_mtime_ns)
+
+
+def _private_base():
+    if not _safe(_base()):
+        raise OSError("托管目录不能是符号链接或目录联接")
+    _base().mkdir(parents=True, exist_ok=True)
 
 
 def download(progress_cb=None, timeout=60):
-    """下载并安装 ffmpeg.exe 到可选组件目录。返回 {ok, path, error?}（不抛异常）。"""
-    if (os.environ.get("RINGTONE_FFMPEG_OFFLINE") or "").strip().lower() in ("1", "true", "yes", "on"):
+    if os.environ.get("RINGTONE_FFMPEG_OFFLINE", "").strip().lower() in ("1", "true", "yes", "on"):
         return {"ok": False, "error": "已设置 RINGTONE_FFMPEG_OFFLINE，禁止联网下载"}
-    url = os.environ.get("RINGTONE_FFMPEG_URL") or DEFAULT_URL
-    st = status()
-    target_dir = st["target_dir"]
-    if not target_dir:
-        return {"ok": False, "error": "找不到可选组件目录"}
+    if not _LOCK.acquire(blocking=False):
+        return {"ok": False, "error": "组件正在操作中"}
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            total = 0
-            chunks = []
-            while True:
-                chunk = resp.read(256 * 1024)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-                total += len(chunk)
-                if total > MAX_BYTES:
-                    return {"ok": False, "error": "下载内容过大（超过 400 MB），已中止"}
-                if progress_cb:
-                    try:
-                        progress_cb(total)
-                    except Exception:
-                        pass
-        data = b"".join(chunks)
+        _private_base()
+        if _dir().exists() or _dir().is_symlink():
+            if _load_state():
+                return {"ok": True, "path": str(_target()), "already": True}
+            raise ValueError("托管目录已有未核验文件，保留原件，拒绝覆盖")
+        url = os.environ.get("RINGTONE_FFMPEG_URL") or DEFAULT_URL
+        with tempfile.TemporaryDirectory(dir=_base(), prefix="stage-") as temp:
+            staged = Path(temp) / VERSION
+            (staged / "bin").mkdir(parents=True)
+            with tempfile.TemporaryFile(dir=temp) as archive:
+                _fetch(url, archive, timeout, progress_cb)
+                receipt = _extract(archive, staged / "bin" / "ffmpeg.exe")
+            receipt.update(owner=OWNER, version=VERSION, path=str(_target()), downloaded_at=int(time.time()),
+                           archive_size=ZIP_SIZE, archive_sha256=ZIP_SHA256, url=DEFAULT_URL)
+            access.write_record(str(staged / STATE_NAME), receipt)
+            # 收据和组件一起提交。目标已存在时绝不覆盖整个目录内的用户文件。
+            if _dir().exists() or _dir().is_symlink() or not _safe(_base()):
+                raise FileExistsError("托管目录已变化，拒绝覆盖")
+            os.rename(staged, _dir())
+        return {"ok": True, "path": str(_target()), "size": receipt["size"]}
     except Exception as exc:
-        return {"ok": False, "error": "下载失败：%s" % exc}
+        return {"ok": False, "error": "下载或校验失败：" + str(exc)}
+    finally:
+        _LOCK.release()
+
+
+def _set_manual(disabled):
+    _private_base()
+    prefs = _preference()
+    if prefs.exists() and (not _regular(prefs) or paths.read_json(prefs).get("owner") != OWNER):
+        raise ValueError("偏好文件归属不明，保留原件")
+    access.write_record(str(prefs), dict(owner=OWNER, manual_disabled=disabled))
+    return {"ok": True, "disabled": disabled, "removed": []}
+
+
+def enable():
     try:
-        raw = _safe_extract_ffmpeg(data)
-    except Exception as exc:
-        return {"ok": False, "error": "解压失败：%s" % exc}
-    if len(raw) < 100 * 1024:
-        return {"ok": False, "error": "解压出的 ffmpeg.exe 过小，疑似损坏"}
-    try:
-        os.makedirs(target_dir, exist_ok=True)
-        final = os.path.join(target_dir, "ffmpeg.exe")
-        tmp = final + ".part"
-        with open(tmp, "wb") as fh:
-            fh.write(raw)
-        os.replace(tmp, final)
-        try:
-            os.chmod(final, os.stat(final).st_mode | stat.S_IEXEC)
-        except Exception:
-            pass
-    except Exception as exc:
-        return {"ok": False, "error": "写入失败：%s" % exc}
-    _save_state({"downloaded_at": int(time.time()), "url": url, "size": len(raw), "path": final})
-    return {"ok": True, "path": final, "size": len(raw)}
+        with _LOCK:
+            return _set_manual(False)
+    except (OSError, ValueError, AttributeError) as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def remove():
-    """删除可选组件目录里本模块下载的 ffmpeg.exe（不影响 PATH / 环境变量里的 ffmpeg）。"""
-    removed = []
-    for d in _paths().optional_ffmpeg_dirs():
-        for cand in (os.path.join(d, "ffmpeg.exe"), os.path.join(d, "bin", "ffmpeg.exe")):
-            if os.path.isfile(cand):
-                try:
-                    os.remove(cand)
-                    removed.append(cand)
-                except Exception as exc:
-                    return {"ok": False, "error": "删除失败：%s" % exc, "removed": removed}
-    return {"ok": True, "removed": removed}
+    """仅删除本应用安装且身份、内容仍相符的文件。手动安装只解除使用。"""
+    if not _LOCK.acquire(blocking=False):
+        return {"ok": False, "removed": [], "error": "组件正在操作中"}
+    try:
+        info = _load_state()
+        if not info:
+            if _dir().exists() or _dir().is_symlink():
+                return {"ok": False, "removed": [], "error": "收据或文件校验不符，已保留原件"}
+            return _set_manual(True)
+        target = _target()
+        if not _regular(target) or target.stat().st_ino != info["file_id"] or _hash(target) != info["sha256"]:
+            raise ValueError("文件已替换，拒绝删除")
+        target.unlink()
+        _state_file().unlink()
+        for directory in (target.parent, _dir()):
+            try:
+                directory.rmdir()  # 只允许空目录；永不递归删除用户文件。
+            except OSError:
+                pass
+        return {"ok": True, "removed": [str(target)], "disabled": False}
+    except (OSError, ValueError, RuntimeError) as exc:
+        return {"ok": False, "removed": [], "error": str(exc)}
+    finally:
+        _LOCK.release()
 
 
 def main(argv=None):
-    import argparse
-    ap = argparse.ArgumentParser(description="按需下载 ffmpeg（可选组件；约 113 MB，需联网）")
-    ap.add_argument("cmd", nargs="?", default="status", choices=["status", "download", "remove"])
+    ap = argparse.ArgumentParser(description="按需下载 ffmpeg（可选组件；约 114 MiB，需联网）")
+    ap.add_argument("cmd", nargs="?", default="status", choices=["status", "download", "remove", "enable"])
     ap.add_argument("--url", help="覆盖下载地址")
-    args = ap.parse_args(argv)
+    args = paths.add_arguments(ap).parse_args(argv)
     if args.url:
         os.environ["RINGTONE_FFMPEG_URL"] = args.url
     if args.cmd == "status":
         print(json.dumps(status(), ensure_ascii=False, indent=2))
         return 0
-    if args.cmd == "remove":
-        r = remove()
+    if args.cmd in ("remove", "enable"):
+        r = remove() if args.cmd == "remove" else enable()
         print(json.dumps(r, ensure_ascii=False))
         return 0 if r.get("ok") else 1
     last = [0]
