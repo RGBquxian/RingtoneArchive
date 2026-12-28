@@ -15,8 +15,10 @@
 """
 import os, json, re, collections, datetime
 
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT = os.path.join(HERE, "index")
+if __package__:
+    from ._config import paths
+else:
+    from _config import paths
 
 # 已核实的 entry 兜底错配：改为公开年份
 ENGINE_FIXES = {
@@ -48,7 +50,7 @@ OLD_MODEL_RX = re.compile(
 BUNDLE_YEAR_MIN = 2020
 
 
-def load_catalog():
+def load_catalog(OUT):
     p = os.path.join(OUT, "catalog_data.js")
     with open(p, encoding="utf-8") as f:
         t = f.read()
@@ -56,8 +58,9 @@ def load_catalog():
     return json.loads(t)
 
 
-def main():
-    cat = load_catalog()
+def main(argv=None):
+    OUT = paths.parse_paths("按所选目录的 catalog_data.js 生成核查清单", argv).index_dir
+    cat = load_catalog(OUT)
     pkgs = cat["packages"]
     subs = cat["subpackages"]
     by_id = {x["id"]: x for x in pkgs}
