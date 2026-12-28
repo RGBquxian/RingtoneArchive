@@ -1499,7 +1499,7 @@ class AppWindow(object):
 def _make_source_ico():
     """源码运行时的窗口图标：用 Pillow 把 index/icon-512.png 转成 .ico 缓存在数据目录；
     没有 Pillow / 失败时返回 ""（用系统默认图标）。"""
-    png = os.path.join(HERE, "index", "icon-512.png")
+    png = os.path.join(_paths.index_dir(), "icon-512.png")
     out = os.path.join(DATA_DIR, "app_window.ico")
     try:
         if os.path.isfile(out) and os.path.getmtime(out) >= os.path.getmtime(png):
@@ -1649,20 +1649,13 @@ class WindowHost(object):
 # 独立进程入口：python tools/app_window.py --url <url> [--exit-on-close]
 # ---------------------------------------------------------------------------
 def _parse(argv):
-    ns = {"url": "", "exit_on_close": False}
-    i = 0
-    while i < len(argv):
-        a = argv[i]
-        if a == "--url" and i + 1 < len(argv):
-            ns["url"] = argv[i + 1]
-            i += 2
-            continue
-        if a.startswith("--url="):
-            ns["url"] = a.split("=", 1)[1]
-        elif a == "--exit-on-close":
-            ns["exit_on_close"] = True
-        i += 1
-    return ns
+    import argparse
+    parser = argparse.ArgumentParser(description="运行独立应用窗口")
+    parser.add_argument("--url", default="")
+    parser.add_argument("--exit-on-close", action="store_true")
+    args = _paths.add_arguments(parser).parse_args(argv)
+    _paths.apply_environment(args)
+    return vars(args)
 
 
 def _compat_pause(seconds):
