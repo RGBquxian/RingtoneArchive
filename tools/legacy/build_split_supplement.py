@@ -17,36 +17,24 @@ r"""补充拆包（v2）：对旧索引里 170 个尚未拆分的 package 粒度
   5. 系统 APP 音效 / 系统文件音效类包默认不拆（它们按「应用/组件」组织，不按机型/主题拆）；
   6. 少数包人工判定后覆盖：FORCE_SPLIT（放松音乐库按主题拆）、FORCE_KEEP（设计音效库/同内容多格式）。
 
-只读：只读 D:\铃声音效合集 下 zip 的目录项（zipfile.infolist），不解压、不写原目录；
-只读旧工作区 index.json 与旧 build_index.py（importlib 载入其函数，不执行 main）。
+只读所选素材库的 ZIP 目录项，不解压、不写原目录。复用项目内的 build_index。
 输出：本工作区 index/split_supplement.json（可重复运行，结果确定）。
 """
 import collections
 import datetime
-import importlib.util
 import json
 import os
 import re
 import zipfile
 
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OLD_INDEX = r"C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19\index\index.json"
-OLD_TOOLS = r"C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19\tools\build_index.py"
-OUT = os.path.join(HERE, "index", "split_supplement.json")
+if __package__:
+    from ._config import paths
+    from .. import build_index as BI
+else:
+    from _config import paths
+    import build_index as BI
 
 
-def load_bi():
-    spec = importlib.util.spec_from_file_location("old_build_index", OLD_TOOLS)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)   # 不会跑 main()（有 __name__ 保护）
-    return mod
-
-
-BI = load_bi()
-ROOT = BI.ROOT
-
-# ---- 补充规则常量 ----
-# 系统 APP 音效 / 系统文件音效 包：按应用/组件组织，不按机型或主题拆
 APP_FAMILY_RE = re.compile(r"系统APP音效|系统文件音效")
 # 顶层为「类型 / 格式 / 结构」目录时不计入可拆目录（小写比较）
 STRUCT_TOPS = {
@@ -190,18 +178,21 @@ def build_sub(p, top, ts, idx, parent_hint):
     return rec
 
 
-def main():
-    idx = json.load(open(OLD_INDEX, encoding="utf-8"))
-    hints = {}
-    hp = os.path.join(HERE, "index", "year_hints_v2.json")
-    if os.path.exists(hp):
-        hints = json.load(open(hp, encoding="utf-8"))
+def main(argv=None):
+    args = paths.parse_paths("对所选索引做增量拆包", argv, staging=True)
+    idx = paths.load_index(args.index_dir)
+    ROOT = paths.source_root(args.source_root, meta=idx.get("meta", {}))
+    if not os.path.isdir(ROOT):
+        raise SystemExit("素材库目录不存在，保留原拆包表：" + ROOT)
+    OUT = os.path.join(args.index_dir, "split_supplement.json")
+    hp = os.path.join(args.index_dir, "year_hints_v2.json")
+    hints = paths.read_json(hp) if os.path.exists(hp) else {}
     hpkg = hints.get("packages", {})
     pkgs = idx["packages"]
 
     # zip 路径映射（只读定位，按索引 path 直接拼）
     def zip_path(p):
-        return os.path.join(ROOT, p["path"].replace("/", os.sep))
+        return paths.package_file(ROOT, p["path"], args.staged_package)
 
     unsplit = [p for p in pkgs if p["granularity"] == "package" and not p["split"]]
     new_subs = []
@@ -274,7 +265,7 @@ def main():
     out = {
         "meta": {
             "generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
-            "source_index": OLD_INDEX,
+            "source_index": "index.json",
             "source_root": ROOT,
             "schema": "split_supplement/v2",
             "rule": (
