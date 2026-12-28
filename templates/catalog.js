@@ -59,7 +59,7 @@
     displayMode: "cards",
     intakeItems: [],             // 第 25 步：新包入库向导队列（只存在内存，不上传）
     intakeSeq: 0,
-    intakeStaging: "D:\\铃声待上传",
+    intakeStaging: ".\\铃声待上传",
     intakeNetdisk: "铃声音效合集",
     intakeHistory: [],
     intakeLastExport: null
@@ -68,16 +68,28 @@
   var PKG = Object.create(null);
   var SUB = Object.create(null);
   var SUB_OF = Object.create(null);   // 父包 id -> 子包列表
-  var FILES = [];
-  /* 第 28 项：本地服务的地址不再写死 8765——8765 被占用时服务会自动改用空闲端口。
-     页面本身由本地服务提供（http 且主机是本机回环地址）时直接用同源（""）；
-     其它情况（file:// 静态打开、局域网 IP 访问）才回退到默认端口 127.0.0.1:8765。 */
-  var LOCAL_SERVICE_ORIGIN = (function () {
-    var h = (location.hostname || "").toLowerCase();
-    var isLoop = (h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]");
-    if ((location.protocol === "http:" || location.protocol === "https:") && isLoop) return "";
-    return "http://127.0.0.1:8765";
-  })();
+  // 手机与电脑使用各自页面的同源端口。离线打开仅供浏览，不能借用本机管理凭据。
+  var LOCAL_SERVICE_ORIGIN = "";
+  var LOCAL_ADMIN = location.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "::1", "[::1]"].indexOf((location.hostname || "").toLowerCase()) >= 0;
+  function servicePost(payload) {
+    if (!LOCAL_ADMIN) return Promise.reject(new Error("请从本机服务页面管理"));
+    // 凭据仅在本次操作的闭包中使用，不进 URL、缓存、导出数据或浏览器存储。
+    return fetch("/__service/token", {
+      cache: "no-store", mode: "same-origin", redirect: "error",
+      headers: { "X-Ringtone-Bootstrap": "1" }
+    }).then(function (r) {
+      if (!r.ok) throw new Error("本机授权失败");
+      return r.json();
+    }).then(function (grant) {
+      if (!grant || !grant.token) throw new Error("本机授权失败");
+      return fetch("/__service", {
+        method: "POST", cache: "no-store", mode: "same-origin", redirect: "error",
+        headers: { "Content-Type": "application/json", "X-Ringtone-Token": grant.token },
+        body: JSON.stringify(payload)
+      });
+    });
+  }
   var AUDIO_BASE = LOCAL_SERVICE_ORIGIN;
   var FILE_BY_PKG = Object.create(null);
   var FILE_LOADING = Object.create(null);
@@ -254,7 +266,7 @@
     var reset = $("service-lib-reset"); if (reset) reset.onclick = serviceLibraryReset;
   }
   function serviceLibraryPost(payload, okText, failText) {
-    fetch(SERVICE_STATUS_BASE + "/__service", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
+    servicePost(payload)
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: "服务返回异常（HTTP " + r.status + "）" }; }); })
       .then(function (j) {
         SERVICE_LIB_BUSY = false;
@@ -294,7 +306,7 @@
   }
   function serviceLibraryEdit() {
     var cur = (LOCAL_SERVICE_DATA && LOCAL_SERVICE_DATA.source_root) || "";
-    var val = window.prompt("输入素材库根目录（包含各品牌子文件夹的那个文件夹，例如 " + ((LOCAL_SERVICE_DATA && LOCAL_SERVICE_DATA.default_root) || "D:\\铃声音效合集") + "）：", cur);
+    var val = window.prompt("输入素材库根目录（包含各品牌子文件夹的那个文件夹，例如 " + ((LOCAL_SERVICE_DATA && LOCAL_SERVICE_DATA.default_root) || intakeArchiveRoot()) + "）：", cur);
     if (val === null) return;
     val = String(val).trim();
     if (!val) { SERVICE_LIB_MSG = { kind: "bad", text: "路径不能为空。" }; renderServicePanel(true); return; }
@@ -337,7 +349,7 @@
     if (SERVICE_DIAG_BUSY) return;
     SERVICE_DIAG_BUSY = true; SERVICE_DIAG_MSG = null;
     renderServicePanel(true);
-    fetch(SERVICE_STATUS_BASE + "/__service", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "diag" }) })
+    servicePost({ action: "diag" })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: "服务返回异常（HTTP " + r.status + "）" }; }); })
       .then(function (j) {
         SERVICE_DIAG_BUSY = false;
@@ -358,8 +370,8 @@
       });
   }
   /* ---------- 第 30 项延伸（按需下载 ffmpeg）：服务面板里的 ffmpeg 行 ----------
-     未检测到 ffmpeg 时显示「下载 ffmpeg」按钮（约 113 MB，后台下载，完成后自动刷新探测）；
-     已安装时显示来源，若来自可选组件目录可移除。状态来自 GET /__ffmpeg，每秒轮询一次直到下载结束。 */
+     未检测到 ffmpeg 时显示「下载 ffmpeg」按钮（约 114 MiB，后台下载，完成后自动刷新探测）；
+     已安装时显示来源，仅托管组件可删除，手动安装只能停用或恢复。状态来自 GET /__ffmpeg，每秒轮询一次直到下载结束。 */
   var SERVICE_FFMPEG = null;     // 最近一次 /__ffmpeg 的响应
   var SERVICE_FFMPEG_BUSY = false;
   var SERVICE_FFMPEG_MSG = null;
@@ -369,20 +381,25 @@
     var dl = d.download || {};
     var installed = !!d.installed;
     var downloading = dl.status === "downloading" || SERVICE_FFMPEG_BUSY;
-    var key = [installed ? "i" : "n", downloading ? "d" : "o", dl.status || "", dl.bytes || 0, d.source || "", SERVICE_FFMPEG_MSG ? (SERVICE_FFMPEG_MSG.kind + ":" + SERVICE_FFMPEG_MSG.text) : ""].join("|");
+    var key = [!!d.manual_disabled, !!d.managed, !!d.unverified, installed ? "i" : "n", downloading ? "d" : "o", dl.status || "", dl.bytes || 0, d.source || "", SERVICE_FFMPEG_MSG ? (SERVICE_FFMPEG_MSG.kind + ":" + SERVICE_FFMPEG_MSG.text) : ""].join("|");
     var desc = installed
       ? ("已检测到 ffmpeg（" + esc(d.source || "未知来源") + "），amr / wma / aiff / ape / qcp 6 类可转码试听。")
       : "未检测到 ffmpeg：amr / wma / aiff / ape / qcp 6 类（约 3%）暂不可试听，其余 97% 照常。";
+    if (d.unverified) desc = "托管文件缺少有效收据或已被替换，已保留原件。";
+    else if (d.source === "环境变量已禁用") desc = "RINGTONE_FFMPEG 已禁用转码。";
+    else if (d.manual_disabled && !installed) desc = "已停用外部 ffmpeg，原文件保留。";
     var btn = "";
     if (downloading) {
       var mb = Math.round((dl.bytes || 0) / 1024 / 1024);
       btn = '<button type="button" class="ghost small" id="service-ffmpeg-dl" disabled>正在下载… ' + mb + ' MB</button>';
-    } else if (!installed) {
-      btn = '<button type="button" class="ghost small" id="service-ffmpeg-dl">下载 ffmpeg（约 113 MB）</button>';
-    } else if (d.source === "可选组件目录") {
-      btn = '<button type="button" class="ghost small" id="service-ffmpeg-remove">移除 ffmpeg</button>';
+    } else if (d.managed) {
+      btn = '<button type="button" class="ghost small" id="service-ffmpeg-remove">移除托管组件</button>';
+    } else if (!d.unverified && d.source !== "环境变量已禁用") {
+      if (!installed) btn = '<button type="button" class="ghost small" id="service-ffmpeg-dl">下载 ffmpeg（约 114 MiB）</button>';
+      if (installed || d.manual_disabled) btn += '<button type="button" class="ghost small" id="service-ffmpeg-remove">' +
+        (d.manual_disabled ? "恢复使用外部组件" : "停用外部组件") + '</button>';
     }
-    var html = '<div class="service-diag-row"><div class="service-diag-main"><span title="amr / wma / aiff / ape / qcp 转码试听需要 ffmpeg；下载后放到可选组件目录，无需重装">试听转换（ffmpeg）</span><em>' + desc + '</em></div>' +
+    var html = '<div class="service-diag-row"><div class="service-diag-main"><span title="amr / wma / aiff / ape / qcp 转码试听需要 ffmpeg；下载后校验并安装到独立托管目录">试听转换（ffmpeg）</span><em>' + desc + '</em></div>' +
       '<div class="service-diag-btns">' + btn + '</div></div>' +
       (SERVICE_FFMPEG_MSG ? '<p class="service-root-msg ' + esc(SERVICE_FFMPEG_MSG.kind || "") + '">' + esc(SERVICE_FFMPEG_MSG.text) + '</p>' : '');
     return { key: key, html: html };
@@ -400,7 +417,7 @@
         if (j && j.ok) { SERVICE_FFMPEG = j; renderServicePanel(true); }
         var dl = j && j.download;
         if (dl && dl.status === "downloading") { SERVICE_FFMPEG_TIMER = setTimeout(serviceFfmpegRefresh, 1000); }
-        else if (dl && dl.status === "done") { SERVICE_FFMPEG_MSG = { kind: "ok", text: "ffmpeg 已安装，amr / wma / aiff / ape / qcp 6 类现在可以转码试听了。" }; notify("ffmpeg 已安装", "success", 2600); renderServicePanel(true); }
+        else if (dl && dl.status === "done" && j.installed) { SERVICE_FFMPEG_MSG = { kind: "ok", text: "ffmpeg 已安装，amr / wma / aiff / ape / qcp 6 类现在可以转码试听了。" }; notify("ffmpeg 已安装", "success", 2600); renderServicePanel(true); }
         else if (dl && dl.status === "error") { SERVICE_FFMPEG_MSG = { kind: "bad", text: dl.error || "ffmpeg 下载失败" }; notify(dl.error || "ffmpeg 下载失败", "error", 3000); renderServicePanel(true); }
       })
       .catch(function () {});
@@ -409,12 +426,12 @@
     if (SERVICE_FFMPEG_BUSY) return;
     SERVICE_FFMPEG_BUSY = true; SERVICE_FFMPEG_MSG = null;
     renderServicePanel(true);
-    fetch(SERVICE_STATUS_BASE + "/__service", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ffmpeg_download" }) })
+    servicePost({ action: "ffmpeg_download" })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: "服务返回异常（HTTP " + r.status + "）" }; }); })
       .then(function (j) {
         SERVICE_FFMPEG_BUSY = false;
         if (j && j.ok) {
-          SERVICE_FFMPEG_MSG = { kind: "ok", text: "已开始后台下载（约 113 MB），完成后会自动提示。" };
+          SERVICE_FFMPEG_MSG = { kind: "ok", text: "已开始后台下载（约 114 MiB），完成后会自动提示。" };
           notify("已开始下载 ffmpeg", "info", 2200);
           serviceFfmpegRefresh();
         } else {
@@ -430,18 +447,23 @@
   }
   function serviceFfmpegRemove() {
     SERVICE_FFMPEG_MSG = null;
-    fetch(SERVICE_STATUS_BASE + "/__service", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ffmpeg_remove" }) })
+    var enable = SERVICE_FFMPEG && SERVICE_FFMPEG.manual_disabled && !SERVICE_FFMPEG.managed;
+    servicePost({ action: enable ? "ffmpeg_enable" : "ffmpeg_remove" })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: "服务返回异常" }; }); })
       .then(function (j) {
-        if (j && j.ok) { SERVICE_FFMPEG_MSG = { kind: "ok", text: "已移除 ffmpeg。" }; notify("已移除 ffmpeg", "success", 2200); }
-        else { SERVICE_FFMPEG_MSG = { kind: "bad", text: (j && j.error) || "移除失败" }; }
+        if (j && j.ok) {
+          var message = enable ? "已恢复外部组件检测。" : j.disabled ? "已停用外部组件，文件已保留。" : "已移除托管组件。";
+          SERVICE_FFMPEG_MSG = { kind: "ok", text: message };
+          notify(message, "success", 2200);
+        }
+        else { SERVICE_FFMPEG_MSG = { kind: "bad", text: (j && j.error) || "组件操作失败" }; }
         serviceFfmpegRefresh();
       })
-      .catch(function () { SERVICE_FFMPEG_MSG = { kind: "bad", text: "服务未响应，移除未执行。" }; renderServicePanel(true); });
+      .catch(function () { SERVICE_FFMPEG_MSG = { kind: "bad", text: "服务未响应，请刷新确认组件状态。" }; renderServicePanel(true); });
   }
 
   function renderServicePanel(force) {
-    if (SERVICE_FFMPEG === null && typeof serviceFfmpegRefresh === "function") { if (!SERVICE_FFMPEG_TIMER) serviceFfmpegRefresh(); }
+    if (LOCAL_ADMIN && SERVICE_FFMPEG === null && typeof serviceFfmpegRefresh === "function") { if (!SERVICE_FFMPEG_TIMER) serviceFfmpegRefresh(); }
     var body = $("service-body"); if (!body) return;
     var d = LOCAL_SERVICE_DATA;
     if (!d) {
@@ -454,6 +476,11 @@
           else notify("仍然无法连接本地服务，请确认已启动", "error", 2600);
         });
       };
+      return;
+    }
+    if (d.read_only || !LOCAL_ADMIN) {
+      body.removeAttribute("data-service-qr-key");
+      body.textContent = "已配对。此设备仅可浏览与试听，管理操作请在电脑上完成。";
       return;
     }
     var lan = d.mode === "lan";
@@ -480,7 +507,7 @@
         line.className = "service-status-line " + (lan ? "lan" : "online");
         var lb = line.querySelector("b"), ls = line.querySelector("span");
         if (lb) lb.textContent = lan ? "局域网模式已开启" : "本地目录服务在线";
-        if (ls) ls.textContent = lan ? "同一 Wi-Fi 下的设备可访问" : "仅这台电脑可访问";
+        if (ls) ls.textContent = lan ? "仅允许扫码配对的设备访问" : "仅这台电脑可访问";
       }
       var factDd = body.querySelectorAll(".service-facts dd");
       for (var fi = 0; fi < rows.length && fi < factDd.length; fi++) {
@@ -489,7 +516,7 @@
       return;
     }
     body.setAttribute("data-service-qr-key", qrKeyNow);
-    body.innerHTML = '<div class="service-status-line ' + (lan ? "lan" : "online") + '"><i></i><b>' + (lan ? "局域网模式已开启" : "本地目录服务在线") + '</b><span>' + (lan ? "同一 Wi-Fi 下的设备可访问" : "仅这台电脑可访问") + '</span></div>' +
+    body.innerHTML = '<div class="service-status-line ' + (lan ? "lan" : "online") + '"><i></i><b>' + (lan ? "局域网模式已开启" : "本地目录服务在线") + '</b><span>' + (lan ? "仅允许扫码配对的设备访问" : "仅这台电脑可访问") + '</span></div>' +
       '<dl class="service-facts">' + rows.map(function (r) { return '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>'; }).join("") + '</dl>' +
       libNow.html +
       diagNow.html +
@@ -501,7 +528,7 @@
         '<button type="button" class="ghost small" id="service-restart">重启服务</button>' +
         '<button type="button" class="ghost small danger" id="service-stop">停止服务</button>' +
       '</div>' +
-      '<p class="service-note">局域网模式默认关闭；开启后同一 Wi-Fi 下的设备都能访问，用完请随时关闭。关闭页面不会停止服务。手机扫码即可打开目录页（局域网 HTTP 属非安全上下文，仅支持浏览与试听）。</p>';
+      '<p class="service-note">二维码 10 分钟内可使用一次，配对有效期最长 8 小时。仅在可信网络使用，手机只可浏览与试听。用完请关闭局域网模式。</p>';
     var copyBtn = $("service-copy-url");
     if (copyBtn) copyBtn.onclick = function () {
       var text = (LOCAL_SERVICE_DATA && LOCAL_SERVICE_DATA.lan_url) || "";
@@ -589,7 +616,7 @@
     });
   }
   function waitForService(expectOnline, tries, done) {
-    fetch(SERVICE_STATUS_BASE + "/__status", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (data) {
+    fetch(SERVICE_STATUS_BASE + "/__status", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("服务不可用或配对过期"); return r.json(); }).then(function (data) {
       LOCAL_SERVICE_DATA = data;
       SERVICE_PROBED = true; SERVICE_OFFLINE = false;
       applyServiceCaps(data);
@@ -610,11 +637,7 @@
   }
   function serviceAction(action, message) {
     notify(message, "info", 1800);
-    fetch(SERVICE_STATUS_BASE + "/__service", {
-      method: "POST", cache: "no-store",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: action })
-    }).then(function (r) { return r.json(); }).then(function (res) {
+    servicePost({ action: action }).then(function (r) { return r.json(); }).then(function (res) {
       if (!res || !res.ok) { notify("操作失败：" + ((res && res.error) || "服务未响应"), "error", 2600); return; }
       if (action === "stop") {
         window.setTimeout(function () {
@@ -851,7 +874,7 @@
     var box = $("local-status");
     if (box) box.classList.remove("rootbad");
     if (data && data.mode === "lan") {
-      setLocalStatus("lan", "局域网模式", "同一 Wi-Fi 下的设备可通过局域网 IP 访问；点击查看服务状态或关闭。");
+      setLocalStatus("lan", "局域网模式", "已启用扫码配对。点击查看服务状态。");
     } else if (data && data.root_ok === false) {
       /* 第 22 项：素材库目录不可用——浏览正常，但试听会失败；状态灯提示去服务面板设置 */
       setLocalStatus("online", "本地目录", "本地服务在线，但素材库目录不可用，试听会失败；点击设置素材库目录。");
@@ -862,7 +885,7 @@
   }
   function probeLocalService() {
     if (!window.fetch) return;
-    fetch(SERVICE_STATUS_BASE + "/__status", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (data) {
+    fetch(SERVICE_STATUS_BASE + "/__status", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("服务不可用或配对过期"); return r.json(); }).then(function (data) {
       LOCAL_SERVICE_DATA = data;
       SERVICE_PROBED = true; SERVICE_OFFLINE = false;
       applyServiceCaps(data);
@@ -1501,6 +1524,17 @@
       readonly: true, summary: plan.summary, groups: plan.groups, duplicate_pairs: plan.duplicate_pairs, containment_pairs: plan.containment_pairs
     }, null, 2);
   }
+  // 表格软件会把带引号的公式当作公式执行。先按文本保护，再做 CSV 双引号转义。
+  function csvCell(value) {
+    var text = value == null ? "" : String(value);
+    if (/^[\t\r\n]|^[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]*[=+\-@＝＋－＠]/.test(text)) {
+      text = "'" + text;
+    }
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+  function csvRows(rows) {
+    return rows.map(function (row) { return row.map(csvCell).join(","); }).join("\r\n");
+  }
   function mergePlanCsv(plan) {
     var headers = ["group_id", "action", "action_label", "keep_id", "keep_name", "merge_id", "merge_name", "brand", "year", "relation", "jaccard", "shared_unique", "member_unique_only", "member_audio", "member_unique", "member_intra_dup", "member_size_bytes", "release_audio", "release_unique", "release_bytes", "current_mark", "current_mark_label"];
     var rows = [];
@@ -1509,7 +1543,7 @@
         rows.push([g.id, m.action, m.action_label, g.primary, g.keep.name, m.id, m.name, m.brand, m.year, m.relation, Number(m.jaccard || 0).toFixed(4), m.shared, m.unique_only, m.audio, m.audio_unique, m.dup_intra, m.size_bytes, m.release_audio, m.release_unique, m.release_bytes, m.mark, m.mark_label]);
       });
     });
-    var csv = [headers].concat(rows).map(function (row) { return row.map(function (v) { return '"' + String(v === undefined || v === null ? "" : v).replace(/"/g, '""') + '"'; }).join(","); }).join("\r\n");
+    var csv = csvRows([headers].concat(rows));
     return "\ufeff" + csv;
   }
   function mergePlanExport(kind) {
@@ -1546,7 +1580,7 @@
     L.push("");
     L.push("- 导出时间：" + statLocalIso() + "（本机时间）");
     L.push("- 清单生成时间：" + (dm.generated_at || "—") + "；索引生成时间：" + (dm.index_generated_at || C.generated_at || "—"));
-    L.push("- **只读清单**：比对口径 = zip 中央目录 CRC32 + 文件字节数（与旧索引器一致）；不改动原始合集、旧索引与本工作区索引。");
+    L.push("- **只读清单**：比对口径 = zip 中央目录 CRC32 + 文件字节数（与项目索引器一致）；不改动原始合集、所选索引。");
     L.push("");
     L.push("## 一、摘要");
     L.push("");
@@ -1590,10 +1624,10 @@
     L.push("");
     L.push("1. 生成迁移包：`python tools/catalog_fp.py export --out \"<目标目录>\"`（只读原始合集，输出 3 个迁移 zip + `migration_export_report.json` + `migration_plan.md`）。");
     L.push("2. 抽查迁移包：条目数 = 代表包条目数 + 独有音频数；`__from_` 改名文件存在；`zipfile.testzip()` 无坏块。");
-    L.push("3. 替换代表包：把迁移包复制为对应代表包的原始路径（旧代表包先另存备份），再按入库流程重建索引（旧索引器 + `tools/build_catalog.py` + `tools/validate_catalog.py`），确认新代表包 `audio_unique` = 旧值 + 独有音频数。");
+    L.push("3. 替换代表包：把迁移包复制为对应代表包的原始路径（旧代表包先另存备份），再按入库流程重建索引（tools/build_index.py + `tools/build_catalog.py` + `tools/validate_catalog.py`），确认新代表包 `audio_unique` = 旧值 + 独有音频数。");
     L.push("4. 确认新代表包可试听、文件清单齐全后，再把成员包移出合集并重建索引。");
     L.push("");
-    L.push("> 本工具不改动原始合集、旧索引与本工作区索引；如不放心，可先在副本目录用 `--root` 参数试验。");
+    L.push("> 本工具不改动原始合集、所选索引；如不放心，可先在副本目录用 `--root` 参数试验。");
     return L.join("\n");
   }
   function dupMigJson(dm) {
@@ -1639,7 +1673,7 @@
       });
     });
     return '<section class="dup-mig" id="dup-mig" aria-label="成员独有音频迁移">' +
-      '<div class="dup-mig-head"><h4>成员独有音频迁移 <span class="d-note">· 只读：按 zip 中央目录 CRC32 + 字节数比对，与旧索引器同口径</span></h4>' +
+      '<div class="dup-mig-head"><h4>成员独有音频迁移 <span class="d-note">· 只读：按 zip 中央目录 CRC32 + 字节数比对，与项目索引器同口径</span></h4>' +
       '<div class="dup-mig-tools"><button type="button" class="ghost small" data-mig-export="md" title="导出可读的独有音频迁移单（Markdown）">导出迁移单 .md</button>' +
       '<button type="button" class="ghost small" data-mig-export="json" title="导出结构化迁移清单（JSON，kind: catalogDupMigrationPlan）">导出 .json</button>' +
       '<button type="button" class="ghost small" data-mig-copy="cmd" title="复制生成迁移包的 Python 命令（只读导出，不改原始合集）">复制迁移命令</button></div></div>' +
@@ -1665,8 +1699,9 @@
     var rows = qmExportRows();
     if (!rows.length) { notify("还没有任何质量标记可导出", "info", 2000); return; }
     var headers = ["target", "type", "item_id", "name", "brand", "year", "mark", "mark_label", "marked_at"];
-    var csv = [headers].concat(rows.map(function (r) { return [r.target, r.type, r.item_id, r.name, r.brand, r.year, r.mark, r.mark_label, r.marked_at]; }))
-      .map(function (row) { return row.map(function (v) { return '"' + String(v === undefined || v === null ? "" : v).replace(/"/g, '""') + '"'; }).join(","); }).join("\r\n");
+    var csv = csvRows([headers].concat(rows.map(function (r) {
+      return [r.target, r.type, r.item_id, r.name, r.brand, r.year, r.mark, r.mark_label, r.marked_at];
+    })));
     downloadTextFile("catalog_quality_marks_" + statStamp() + ".csv", "\ufeff" + csv, "text/csv");
   }
   /* 质量标记导入：恢复 / 合并导出的 JSON（catalogQualityMarks），只改本机 localStorage */
@@ -1801,7 +1836,7 @@
       '<div class="qm-tabs" role="tablist" aria-label="按质量标记查看">' + tabs + '</div>' +
       '<div class="qm-tab-actions">' + gotoBtn + overlapBtn + '</div>' +
       table +
-      '<p class="stat-foot">标记保存在本机浏览器的 localStorage（键名 catalogQualityMarks），不会写入索引、不会修改 D:\\铃声音效合集 或任何原始文件；换浏览器或清除站点数据会丢失，建议用「导出 JSON / CSV」留档。共 ' + fmtNum(total) + ' 条标记，其中 ' + fmtNum(validMarks) + ' 条能对上当前索引，' + fmtNum(fileMarks) + ' 条是文件级标记。</p>';
+      '<p class="stat-foot">标记保存在本机浏览器的 localStorage（键名 catalogQualityMarks），不会写入索引、不会修改素材库或任何原始文件；换浏览器或清除站点数据会丢失，建议用「导出 JSON / CSV」留档。共 ' + fmtNum(total) + ' 条标记，其中 ' + fmtNum(validMarks) + ' 条能对上当前索引，' + fmtNum(fileMarks) + ' 条是文件级标记。</p>';
     var cp = $("qm-clear-all"); if (cp) cp.disabled = !total;
   }
 
@@ -2211,14 +2246,24 @@
     return null;
   }
   function intakeWinPath(s) { return String(s || "").trim().replace(/\//g, "\\").replace(/\\+$/g, ""); }
-  function intakeStagingRoot() { return intakeWinPath(S.intakeStaging) || "D:\\铃声待上传"; }
+  function intakeStagingRoot() { return intakeWinPath(S.intakeStaging) || ".\\铃声待上传"; }
   function intakeNetdiskRoot() { return String(S.intakeNetdisk || "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") || "铃声音效合集"; }
   function intakeBrandDir(it) { return intakeSafePart(it.brand || ""); }
   function intakePkgName(it) { var n = intakeSafePart(String(it.pname || "").replace(/\.zip$/i, "")); return n; }
   function intakeZipName(it) { var n = intakePkgName(it); return n ? n + ".zip" : ""; }
   function intakeCanonical(it) { var b = intakeBrandDir(it), z = intakeZipName(it); return (b || "（未填品牌）") + "/" + (z || "（未填包名）.zip"); }
   function intakeNetdiskTarget(it) { return intakeNetdiskRoot() + "/" + (intakeBrandDir(it) || "（品牌）") + "/" + (intakeZipName(it) || "（包名）.zip"); }
-  function intakeArchiveTarget(it) { return "D:\\铃声音效合集\\" + (intakeBrandDir(it) || "（品牌）") + "\\" + (intakeZipName(it) || "（包名）.zip"); }
+  function intakeArchiveRoot() {
+    var root = (LOCAL_SERVICE_DATA && LOCAL_SERVICE_DATA.source_root) || (C.meta && C.meta.source_root);
+    var path = intakeWinPath(root);
+    return /^[A-Za-z]:$/.test(path) ? path + "\\" : path;
+  }
+  function intakeIndexDir() {
+    return (LOCAL_SERVICE_DATA && LOCAL_SERVICE_DATA.index_dir) || "index";
+  }
+  function intakeArchiveTarget(it) {
+    return (intakeWinPath(intakeArchiveRoot()) || "（素材库）") + "\\" + (intakeBrandDir(it) || "（品牌）") + "\\" + (intakeZipName(it) || "（包名）.zip");
+  }
 
   /* ---- zip 中央目录解析（只读元数据，不解压；支持 ZIP64 / UTF-8 / GBK 文件名回退） ---- */
   function intakeDecodeZipName(bytes, utf8Flag) {
@@ -2414,7 +2459,7 @@
       var nm = String(it.pname || "").trim(), key = nm.toLowerCase();
       var bd = intakeBrandDir(it).toLowerCase();
       if (!nm) return;
-      /* 冲突口径与 tools/import_package.py 对齐：只有「D:\铃声音效合集\<品牌>\<包名>.zip」这个目标文件已存在才算阻断；
+      /* 冲突口径与 tools/import_package.py 对齐：只有素材库内「<品牌>\<包名>.zip」这个目标文件已存在才算阻断；
          同名但品牌目录不同（现有目录本就有 8 组同名包）只做提示，不阻断。 */
       (it.exactExist || []).forEach(function (p) {
         var pb = intakeSafePart(p.brand || "").toLowerCase();
@@ -2604,7 +2649,7 @@
     var brandKey = brand || "（品牌）", zipKey = zipName || "（包名）.zip";
     var rel = stagingRel || (brandKey + "/" + zipKey);
     var stagingAbs = stagingRootAbs + "\\" + rel.replace(/\//g, "\\");
-    var archiveAbs = "D:\\铃声音效合集\\" + brandKey + "\\" + zipKey;
+    var archiveAbs = intakeArchiveTarget(it);
     var netdiskTarget = netdiskRoot + "/" + brandKey + "/" + zipKey;
     return {
       index: idx + 1,
@@ -2628,7 +2673,9 @@
       os_family: it.osFamily || "",
       os_version: it.osVersion || "",
       zip: { entries: p.entries, files: p.files, junk: p.junk, encrypted: p.encrypted, audio: p.audio, audio_unique: p.audioUnique, audio_bytes: p.audioBytes, formats: p.formats, top_dirs: p.topDirs.slice(0, 8), entry_date_min: p.dates.min, entry_date_max: p.dates.max, name_encoding_fixed: p.fixes, unsafe_paths: p.unsafe.length },
-      import_command: 'python tools/import_package.py --zip "' + stagingAbs + '" --brand "' + brandKey + '" --name "' + pname + '"',
+      import_command: "python tools/import_package.py --zip " + psQuote(stagingAbs) + " --brand " + psQuote(brandKey) +
+        " --name " + psQuote(pname) + " --index-dir " + psQuote(intakeIndexDir()) +
+        (intakeArchiveRoot() ? " --source-root " + psQuote(intakeArchiveRoot()) : ""),
       upload_hint: "上传到网盘 " + netdiskRoot + "/" + brandKey + "/ 目录，文件名 " + zipKey + "（同名先比对，不要覆盖）"
     };
   }
@@ -2653,7 +2700,8 @@
       batch: batch,
       staging_root: stagingRootAbs,
       netdisk_root: netdiskRoot,
-      target_archive_root: "D:\\铃声音效合集",
+      target_archive_root: intakeArchiveRoot(),
+      index_dir: intakeIndexDir(),
       policy: { overwrite_existing: false, touch_source_collection: false, touch_original_zips: false, importer: "tools/import_package.py 默认拒绝覆盖同名目标；本向导不会生成 --replace" },
       counts: { exportable: rows.length, ready: cnt.ready, warn: cnt.warn, blocked: cnt.blocked, skipped: cnt.skipped, error: cnt.error, parsing: cnt.parsing },
       items: rows,
@@ -2666,7 +2714,7 @@
     m.items.forEach(function (r) {
       lines.push([r.index, r.source_file, r.sha256, r.source_size, r.zip.audio, r.zip.audio_unique, r.zip.entries, r.brand, r.package_name, r.canonical_zip, r.staging_relative, r.staging_abs, r.archive_target, r.netdisk_target, r.year === null || r.year === undefined ? "" : r.year, r.year_basis, r.os_family, r.os_version, r.state, r.duplicate_check, r.import_command]);
     });
-    return "\ufeff" + lines.map(function (row) { return row.map(function (v) { return '"' + String(v === undefined || v === null ? "" : v).replace(/"/g, '""') + '"'; }).join(","); }).join("\r\n") + "\r\n";
+    return "\ufeff" + csvRows(lines) + "\r\n";
   }
   function intakeManifestMd(m) {
     function cell(v) { return String(v === undefined || v === null ? "" : v).replace(/\|/g, "\\|").replace(/\n/g, " "); }
@@ -2678,7 +2726,7 @@
     L.push("- 网盘根目录：`" + m.netdisk_root + "/<品牌>/`");
     L.push("- 入库程序：`tools/import_package.py`（默认拒绝覆盖同名目标；向导不会生成 `--replace`）");
     L.push("");
-    L.push("> 本清单由浏览器里的「新包入库向导」在本地生成：只读取所选 zip 的中央目录，不上传、不改动原始文件，也不会写入 `D:\\铃声音效合集`。");
+    L.push("> 本清单由浏览器里的「新包入库向导」在本地生成：只读取所选 zip 的中央目录，不上传、不改动原始文件，也不会写入素材库。");
     L.push("");
     L.push("## 待入库（" + m.items.length + " 个）");
     L.push("");
@@ -2701,7 +2749,8 @@
       L.push("```");
       L.push("");
       L.push("3. 也可以直接运行同目录的 `import_commands.ps1`：脚本内置同名保护，目标已存在会跳过并提示。");
-      L.push("4. 入库完成后执行 `python tools/validate_catalog.py`，确认 `errors` 为空；刷新目录页即可看到新包。");
+      L.push("4. 入库完成后执行 python tools/validate_catalog.py --index-dir " + psQuote(m.index_dir) +
+        (m.target_archive_root ? " --source-root " + psQuote(m.target_archive_root) : "") + "，确认 errors 为空后刷新目录页。");
       L.push("");
     }
     if (m.excluded.length) {
@@ -2712,19 +2761,21 @@
     }
     return L.join("\n") + "\n";
   }
-  function psQuote(s) { return '"' + String(s || "").replace(/"/g, '""') + '"'; }
+  // PowerShell 单引号字符串避免路径中的 $ 被解释为变量。
+  function psQuote(s) { return "'" + String(s || "").replace(/'/g, "''") + "'"; }
   function intakeCommandsPs1(m) {
     var stamp = String(m.generated_at || statLocalIso()).slice(0, 16).replace("T", " ");
     var L = [];
     L.push("# 铃声档案馆 · 新包入库命令清单（由「新包入库向导」生成于 " + stamp + "）");
     L.push("# 安全约定：");
     L.push("#   1. 绝不覆盖已有包：目标已存在时本脚本直接跳过并提示；import_package.py 自身也默认拒绝覆盖，永远不要加 --replace。");
-    L.push("#   2. 不修改 D:\\铃声音效合集 以外的目录；原始 zip 只读。");
-    L.push("#   3. 默认调用 tools/import_package.py 入库并重建索引；加 -CopyOnly 则只把 zip 复制到 D:\\铃声音效合集\\<品牌>\\ 不重建。");
+    L.push("#   2. 原始 zip 只读。请先确认素材库目录和索引目录。");
+    L.push("#   3. 默认调用 tools/import_package.py 重建索引；加 -CopyOnly 则只复制 zip。");
     L.push("# 用法：在项目目录（含 tools 文件夹）打开 PowerShell，执行  powershell -ExecutionPolicy Bypass -File .\\import_commands.ps1");
-    L.push("param([switch]$CopyOnly)");
+    L.push("param([switch]$CopyOnly, [string]$ArchiveRoot = " + psQuote(m.target_archive_root) +
+      ", [string]$IndexDir = " + psQuote(m.index_dir || "index") + ")");
     L.push('$ErrorActionPreference = "Stop"');
-    L.push('$ArchiveRoot = "D:\\铃声音效合集"');
+    L.push('if (-not $ArchiveRoot) { throw "请先通过 -ArchiveRoot 指定素材库目录。" }');
     L.push('$ProjectRoot = (Get-Location).Path');
     L.push("");
     L.push("function Import-NewPackage {");
@@ -2738,7 +2789,8 @@
     L.push('    Copy-Item -LiteralPath $ZipPath -Destination $dest -ErrorAction Stop');
     L.push('    Write-Host "[已复制] $dest" -ForegroundColor Green');
     L.push("  } else {");
-    L.push('    & python (Join-Path $ProjectRoot "tools\\import_package.py") --zip $ZipPath --brand $Brand --name $Name');
+    L.push('    & python (Join-Path $ProjectRoot "tools\\import_package.py") --zip $ZipPath --brand $Brand --name $Name --source-root $ArchiveRoot --index-dir $IndexDir');
+    L.push('    if ($LASTEXITCODE -ne 0) { throw "入库失败，请查看导入日志。" }');
     L.push("  }");
     L.push("}");
     L.push("");
@@ -2747,7 +2799,7 @@
       L.push("Import-NewPackage -ZipPath " + psQuote(r.staging_abs) + " -Brand " + psQuote(r.brand) + " -Name " + psQuote(r.package_name));
       L.push("");
     });
-    L.push('# 入库完成后可运行校验：& python (Join-Path $ProjectRoot "tools\\validate_catalog.py")');
+    L.push('# 入库完成后可运行校验：& python (Join-Path $ProjectRoot "tools\\validate_catalog.py") --source-root $ArchiveRoot --index-dir $IndexDir');
     /* 开头带 UTF-8 BOM：Windows PowerShell 5.1 靠 BOM 判断脚本编码，否则中文会乱码 */
     return "\ufeff" + L.join("\r\n") + "\r\n";
   }
@@ -2956,7 +3008,7 @@
           '<button type="button" class="ghost small" id="intake-copy-cmd"' + (exportable.length ? '' : ' disabled') + '>复制入库命令</button>' +
         '</div>' +
         (last ? '<div class="intake-last">上次写入：<b>' + esc(last.dirName) + '</b> · ' + esc(last.at.replace("T", " ")) + ' · ' + fmtNum(last.count) + ' 个 zip' + (last.notes && last.notes.length ? ' · 备注：' + esc(last.notes.join("；")) : '') + '</div>' : '') +
-        '<p class="intake-note">「写入待上传目录」使用浏览器的目录访问能力（Chrome / Edge 支持）：在所选目录下新建 <code>' + esc(intakeBatch()) + '</code> 批次文件夹，把 zip 放进去并按品牌分目录，同时写入 upload_manifest.json / .csv、入库操作单.md、import_commands.ps1。目标已有同名文件会自动改名，绝不覆盖；向导也永远不会写入 D:\\铃声音效合集。Firefox / Safari 请用「下载清单」后按操作单手动复制。</p>' +
+        '<p class="intake-note">「写入待上传目录」使用浏览器的目录访问能力（Chrome / Edge 支持）：在所选目录下新建 <code>' + esc(intakeBatch()) + '</code> 批次文件夹，把 zip 放进去并按品牌分目录，同时写入 upload_manifest.json / .csv、入库操作单.md、import_commands.ps1。目标已有同名文件会自动改名，绝不覆盖；向导也永远不会写入素材库。Firefox / Safari 请用「下载清单」后按操作单手动复制。</p>' +
         (manifest ? '<details class="intake-cmd-box"><summary>入库命令预览（' + exportable.length + ' 条 · python tools/import_package.py，自动拒绝覆盖）</summary><pre id="intake-cmd-prev">' + esc(cmdPreview) + '</pre></details>' : '') +
         '</section>';
     }
@@ -2977,7 +3029,7 @@
         '<input type="file" id="intake-file" accept=".zip,application/zip" multiple hidden>' +
       '</div>' +
       '<div class="intake-settings">' +
-        '<label><span>待上传根目录（本机暂存，按批次建子目录）</span><input type="text" data-intake-setting="staging" value="' + esc(S.intakeStaging) + '" placeholder="D:\\铃声待上传" autocomplete="off" spellcheck="false"><small>写入待上传目录时会放到该目录的 ' + esc(intakeBatch()) + ' 批次子目录里；下载清单时按此路径生成命令</small></label>' +
+        '<label><span>待上传根目录（本机暂存，按批次建子目录）</span><input type="text" data-intake-setting="staging" value="' + esc(S.intakeStaging) + '" placeholder=".\\铃声待上传" autocomplete="off" spellcheck="false"><small>写入待上传目录时会放到该目录的 ' + esc(intakeBatch()) + ' 批次子目录里；下载清单时按此路径生成命令</small></label>' +
         '<label><span>网盘根目录名（上传清单里的目标根目录）</span><input type="text" data-intake-setting="netdisk" value="' + esc(S.intakeNetdisk) + '" placeholder="铃声音效合集" autocomplete="off" spellcheck="false"><small>清单里的网盘目标：网盘根目录 / 品牌 / 包名.zip</small></label>' +
       '</div>' +
       '<div class="intake-list">' + itemHtml + '</div>' + statusLine +
@@ -3194,15 +3246,21 @@
     if (b < a) { var t = a; a = b; b = t; }
     return [a, b];
   }
+  // 先识别字段值。年份范围、引号内的空格属于值，普通关键词仍按空白分隔。
+  function searchTokens(raw) {
+    return raw.match(/[^\s:：]+\s*[:：]\s*(?:"[^"]*"|'[^']*'|“[^”]*”|\d{4}\s*[-~～–—]\s*\d{4}(?=\s|$)|\S*)|\S+/g) || [];
+  }
   function searchParse(q) {
     var out = { terms: [], brand: [], year: [], kind: [], kindKeys: [], family: [], src: [], srcKeys: [], conf: [], confKeys: [], conds: [] };
     var raw = String(q || "").trim();
     if (!raw) return out;
-    raw.toLowerCase().split(/\s+/).forEach(function (tok) {
+    searchTokens(raw.toLowerCase()).forEach(function (tok) {
       if (!tok) return;
       var m = /^([^:：]+)[:：](.+)$/.exec(tok);
-      var field = m ? SEARCH_KEY_ALIASES[m[1].trim().toLowerCase()] : "";
+      var key = m ? m[1].trim() : "";
+      var field = Object.prototype.hasOwnProperty.call(SEARCH_KEY_ALIASES, key) ? SEARCH_KEY_ALIASES[key] : "";
       var val = m ? m[2].trim() : "";
+      if (/^(?:"[^"]*"|'[^']*'|“[^”]*”)$/.test(val)) val = val.slice(1, -1).trim();
       if (field && val) {
         if (field === "year") {
           var yr = searchParseYear(val);
@@ -3219,7 +3277,7 @@
         Object.keys(kmap).forEach(function (k) {
           var lab = String(kmap[k] || "");
           if (k.toLowerCase() === v || lab.indexOf(v) >= 0) out.kindKeys.push(k);
-          else { var py = pyBuild(lab); if (py.full.indexOf(v) >= 0 || (v.length >= 2 && py.init.indexOf("|" + v) >= 0)) out.kindKeys.push(k); }
+          else if (searchTermInPy(pyBuild(lab), v)) out.kindKeys.push(k);
         });
       });
     }
@@ -3389,7 +3447,9 @@
       if (key === "id") return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
       if (key === "system-year-asc" || key === "system-year-desc") {
         var ar = yearRange(a), br = yearRange(b);
-        av = ar ? ar[0] : Infinity; bv = br ? br[0] : Infinity;
+        if (!ar && !br) return a.name.localeCompare(b.name, "zh-CN") || cmpId(a, b);
+        if (!ar || !br) return ar ? -1 : 1;
+        av = ar[0]; bv = br[0];
         if (av === bv) return a.name.localeCompare(b.name, "zh-CN") || cmpId(a, b);
         return key === "system-year-asc" ? av - bv : bv - av;
       }
@@ -3730,7 +3790,7 @@
   /* 第 22 项：试听失败时探测是否因素材库目录不可用（服务端 409）；是则更新状态灯/横幅并提示去服务面板设置 */
   function playbackLibraryHint(f, meta){
     if (!window.fetch) return;
-    fetch(SERVICE_STATUS_BASE + "/__status", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (data) {
+    fetch(SERVICE_STATUS_BASE + "/__status", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("服务不可用或配对过期"); return r.json(); }).then(function (data) {
       LOCAL_SERVICE_DATA = data; SERVICE_PROBED = true; SERVICE_OFFLINE = false;
       applyServiceCaps(data); setLocalStatusFromData(data); updateOfflineBanner();
       var box = $("service-panel"); if (box && !box.hidden) renderServicePanel();
@@ -3970,7 +4030,9 @@
   }
   function exportFavoritesCsv(){
     var rows=getFavorites(), headers=['key','p','sp','d','n','e','s','brand','year','kind','kindLabel','group','tags'];
-    var csv=[headers].concat(rows.map(function(r){return headers.map(function(k){ if(k==='tags')return favoriteTags(r).join(';'); return r[k]===undefined?'':r[k];});})).map(function(row){return row.map(function(v){return '"'+String(v).replace(/"/g,'""')+'"';}).join(',');}).join('\r\n');
+    var csv = csvRows([headers].concat(rows.map(function (r) {
+      return headers.map(function (k) { return k === "tags" ? favoriteTags(r).join(";") : r[k]; });
+    })));
     downloadText('catalog_favorites.csv','\ufeff'+csv,'text/csv;charset=utf-8');
   }
   function parseCsvLine(line){var out=[],cur='',quoted=false;for(var i=0;i<line.length;i++){var c=line[i];if(c==='"'&&quoted&&line[i+1]==='"'){cur+='"';i++;}else if(c==='"'){quoted=!quoted;}else if(c===','&&!quoted){out.push(cur);cur='';}else cur+=c;}out.push(cur);return out;}
@@ -4012,7 +4074,7 @@
     notify('已导入 '+valid.length+' 条收藏（去重后共 '+merged.length+' 条'+(addTagCount?'，新增 '+addTagCount+' 个标签':'')+'）。','success',2600);
   }
   function firstAudio(pkgId, cb, onEmpty){ filesFor(SUB[pkgId]?SUB[pkgId].pkg:pkgId,function(rows){var f=rows.find(function(x){return playable(x) && x.n && (!SUB[pkgId] || x.sp===pkgId);}); if(f)cb(f); else { var any=rows.find(function(x){return x.e && x.n && (!SUB[pkgId] || x.sp===pkgId);}); if(onEmpty){ onEmpty(any||null); return; } if(any) updateNowPlaying(any, unsupportedReason(any)); }}); }
-  function playPackage(pkgId){ firstAudio(SUB[pkgId]?SUB[pkgId].pkg:pkgId,function(f){if(SUB[pkgId])f=Object.assign({},f,{sp:pkgId});playFile(f);}); }
+  function playPackage(pkgId){ firstAudio(pkgId, playFile); }
   /* ---------- 统计看板 ---------- */
   var STATS_CACHE = null;
   function statsAgg() {
@@ -4827,6 +4889,26 @@
     }
   }
 
+  // 文件页按完整筛选结果分页，导出使用分页前的同一份结果。
+  function getFilteredFiles() {
+    var pkgId = SUB[S.filePkg] ? SUB[S.filePkg].pkg : S.filePkg;
+    var q = S.fileQ.trim().toLowerCase();
+    return (FILE_BY_PKG[pkgId] || []).filter(function (f) {
+      if (SUB[S.filePkg] && f.sp !== S.filePkg) return false;
+      var path = [f.p, f.sp || "", f.d, f.n, f.e].join(" ").toLowerCase();
+      if (q && path.indexOf(q) < 0) return false;
+      if (S.fileExt && f.e !== S.fileExt) return false;
+      if (S.fileMin !== null && f.s < S.fileMin) return false;
+      if (S.fileMax !== null && f.s > S.fileMax) return false;
+      if (S.fileQm) { var fmk = qmOf(qmFileTarget(f)) || "none"; if (S.fileQm === "none" ? fmk !== "none" : fmk !== S.fileQm) return false; }
+      if (S.qmFilter.size) {
+        var owner = (PKG[pkgId] && qmOf("pkg:" + pkgId)) || "";
+        var subm = SUB[S.filePkg] ? (qmOf("sub:" + S.filePkg) || "") : "";
+        if (!S.qmFilter.has(owner) && !S.qmFilter.has(subm)) return false;
+      }
+      return true;
+    });
+  }
   function renderAnalysis() {
     var fp = $("file-panel"), op = $("overlap-panel"), sp = $("stats-panel"), rp = $("random-panel"), qp = $("quality-panel"), ipn = $("intake-panel"), cp = $("charts-panel");
     fp.hidden = S.analysis !== "files"; op.hidden = S.analysis !== "overlap"; if (sp) sp.hidden = S.analysis !== "stats"; if (rp) rp.hidden = S.analysis !== "random"; if (qp) qp.hidden = S.analysis !== "quality"; if (ipn) ipn.hidden = S.analysis !== "intake"; if (cp) cp.hidden = S.analysis !== "charts"; var bkp = $("backup-panel"); if (bkp) bkp.hidden = S.analysis !== "backup";
@@ -4847,21 +4929,7 @@
       if (needPkg && !FILE_BY_PKG[needPkg]) { fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + stateBox({kind:"loading",title:"正在加载文件清单…",text:"该包的文件索引按需读取，请稍候。"}); filesFor(needPkg, function(){ renderAnalysis(); }); return; }
       var target = (S.filePkg && (PKG[S.filePkg] || SUB[S.filePkg])) || null;
       if (!target) { fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + stateBox({kind:"empty",title:"还没有选择要浏览的包",text:"请从包详情中点「打开文件浏览」，或在主列表先筛选出目标包后再进入文件浏览。",actions:'<button type="button" class="primary-action small" id="file-empty-pick">打开第一个可见包</button><button type="button" class="ghost small" id="file-empty-back">返回列表</button>'}); var fpPick=$("file-empty-pick"); if(fpPick) fpPick.onclick=function(){var id=firstVisiblePkg(); if(id){S.pendingFilePkg=id; S.filePkg=""; renderAnalysis();} else notify("当前列表没有可浏览的包，请先放宽筛选","info",2200);}; var fpBack=$("file-empty-back"); if(fpBack) fpBack.onclick=function(){S.analysis="";syncArchiveNavigation("all");render();}; return; }
-      var pkgId = SUB[S.filePkg] ? SUB[S.filePkg].pkg : S.filePkg;
-      var q = S.fileQ.trim().toLowerCase(), rows = (FILE_BY_PKG[pkgId] || []).filter(function (f) { if (SUB[S.filePkg] && f.sp !== S.filePkg) return false;
-        var path = [f.p, f.sp || "", f.d, f.n, f.e].join(" ").toLowerCase();
-        if (q && path.indexOf(q) < 0) return false;
-        if (S.fileExt && f.e !== S.fileExt) return false;
-        if (S.fileMin !== null && f.s < S.fileMin) return false;
-        if (S.fileMax !== null && f.s > S.fileMax) return false;
-        if (S.fileQm) { var fmk = qmOf(qmFileTarget(f)) || "none"; if (S.fileQm === "none" ? fmk !== "none" : fmk !== S.fileQm) return false; }
-        if (S.qmFilter.size) {
-          var owner = (PKG[pkgId] && qmOf("pkg:" + pkgId)) || "";
-          var subm = SUB[S.filePkg] ? (qmOf("sub:" + S.filePkg) || "") : "";
-          if (!S.qmFilter.has(owner) && !S.qmFilter.has(subm)) return false;
-        }
-        return true;
-      });
+      var rows = getFilteredFiles();
       var exts = {}; rows.forEach(function (f) { if (f.e) exts[f.e] = 1; });
       var pages = Math.max(1, Math.ceil(rows.length / S.filePageSize)); if (S.filePage > pages) S.filePage = pages;
       var pageRows = rows.slice((S.filePage-1)*S.filePageSize, S.filePage*S.filePageSize);
@@ -5163,7 +5231,6 @@
   ];
   function bkSpec(k) { for (var i = 0; i < BK_KEYS.length; i++) if (BK_KEYS[i].k === k) return BK_KEYS[i]; return null; }
   function bkRawGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function bkRawSet(k, raw) { try { localStorage.setItem(k, raw); return true; } catch (e) { return false; } }
   function bkUtf8(s) { s = String(s === null || s === undefined ? "" : s); try { return new Blob([s]).size; } catch (e) { return s.length; } }
   function bkIsStrKey(k) { return k === "catalogTheme" || k === "catalogDisplayMode" || k === "catalogPwaGuideSeen"; }
   function bkRawParse(k, raw) { if (raw === null || raw === undefined) return null; if (bkIsStrKey(k)) return raw; try { return JSON.parse(raw); } catch (e) { return null; } }
@@ -5183,8 +5250,15 @@
     if (bkIsStrKey(k)) return "";
     var v; try { v = JSON.parse(raw); } catch (e) { return "不是合法的 JSON"; }
     var arrKeys = { catalogFavorites: 1, catalogFavoriteGroups: 1, catalogRecent: 1, catalogSearchHistory: 1, catalogFilters: 1, catalogIntakeHistory: 1 };
-    if (arrKeys[k]) return Array.isArray(v) ? "" : "应为数组";
-    if (k === "catalogPlayQueue") return (v === null || (typeof v === "object" && !Array.isArray(v))) ? "" : "应为对象";
+    if (arrKeys[k]) {
+      if (!Array.isArray(v)) return "应为数组";
+      if ((k === "catalogFavorites" || k === "catalogRecent") &&
+          !v.every(function (f) { return f && typeof f.key === "string" && f.key && f.p && f.n; })) return "文件记录缺少标识、包名或文件名";
+      if ((k === "catalogSearchHistory" || k === "catalogFavoriteGroups") &&
+          !v.every(function (x) { return typeof x === "string"; })) return "应为字符串数组";
+      return "";
+    }
+    if (k === "catalogPlayQueue") return (v === null || (v && Array.isArray(v.items || v.playlist))) ? "" : "缺少播放列表";
     return (v && typeof v === "object" && !Array.isArray(v)) ? "" : "应为对象";
   }
   function bkCountText(k, raw) {
@@ -5233,43 +5307,86 @@
       if (why) { out.skipped.push({ k: k, why: why }); return; }
       out.items[k] = raw;
     });
-    if (!Object.keys(out.items).length) throw new Error("备份里没有可恢复的数据" + (out.skipped.length ? "（" + out.skipped.length + " 项校验不通过）" : ""));
+    if (out.skipped.length) throw new Error("备份校验失败，未修改本机数据：" + out.skipped.map(function (x) { return x.k + "（" + x.why + "）"; }).join("、"));
+    if (!Object.keys(out.items).length) throw new Error("备份里没有可恢复的数据");
     return out;
   }
-  /* 覆盖恢复：备份里有的键按备份写入；备份里校验失败的键保持不动；备份里没有的键清空（还原到备份时的状态） */
-  function backupReplace(parsed) {
-    var n = 0, cleared = 0, bad = 0, failed = 0;
-    BK_KEYS.forEach(function (s) {
-      if (Object.prototype.hasOwnProperty.call(parsed.items, s.k)) { if (bkRawSet(s.k, parsed.items[s.k])) n++; else failed++; return; }
-      if (parsed.present.indexOf(s.k) >= 0) { bad++; return; }
-      if (bkRawGet(s.k) !== null) { try { localStorage.removeItem(s.k); cleared++; } catch (e) {} }
-    });
-    return { n: n, cleared: cleared, bad: bad, failed: failed };
+  // 覆盖、合并共用同一套提交逻辑。先计算并校验全部写入，再清理缺失键。
+  function restoreBackup(parsed, merge) {
+    var before = new Map(), writes = new Map(), removals = [], applied = [];
+    function read(k) { return writes.has(k) ? writes.get(k) : before.get(k); }
+    function stage(k, raw) { writes.set(k, raw); return true; }
+    try {
+      if (parsed.skipped && parsed.skipped.length) throw new Error("备份包含校验未通过的键");
+      if (!Object.keys(parsed.items).length) throw new Error("没有可恢复的数据");
+      BK_KEYS.forEach(function (s) { before.set(s.k, localStorage.getItem(s.k)); });
+      Object.keys(parsed.items).forEach(function (k) {
+        var raw = parsed.items[k];
+        if (!bkSpec(k) || typeof raw !== "string" || bkBadReason(k, raw)) throw new Error(k + " 校验失败");
+      });
+      var result;
+      if (merge) {
+        result = planBackupMerge(parsed, read, stage);
+      } else {
+        before.forEach(function (raw, k) {
+          if (Object.prototype.hasOwnProperty.call(parsed.items, k)) stage(k, parsed.items[k]);
+          else if (raw !== null) removals.push(k);
+        });
+        result = { n: writes.size, cleared: removals.length };
+      }
+      writes.forEach(function (raw, k) {
+        if (bkBadReason(k, raw)) throw new Error(k + " 恢复值无效");
+      });
+      writes.forEach(function (raw, k) {
+        if (raw === before.get(k)) return;
+        localStorage.setItem(k, raw);
+        applied.push(k);
+      });
+      removals.forEach(function (k) {
+        localStorage.removeItem(k);
+        applied.push(k);
+      });
+      result.failed = 0;
+      return result;
+    } catch (err) {
+      var unrestored = [];
+      applied.reverse().forEach(function (k) {
+        try {
+          if (before.get(k) === null) localStorage.removeItem(k);
+          else localStorage.setItem(k, before.get(k));
+        } catch (rollbackError) { unrestored.push(k); }
+      });
+      var state = unrestored.length ? "回滚未完成，请检查 " + unrestored.join("、") :
+                  (applied.length ? "已回滚到恢复前的状态" : "本机数据未改变");
+      return { failed: 1, error: "恢复失败（" + (err.message || err) + "），" + state };
+    }
   }
+  function backupReplace(parsed) { return restoreBackup(parsed, false); }
+  function backupMerge(parsed) { return restoreBackup(parsed, true); }
   /* 合并恢复：保留本机现有数据，把备份里多出来的收藏 / 标签 / 分组 / 标记等并进来；不覆盖已有内容 */
-  function backupMerge(parsed) {
+  function planBackupMerge(parsed, read, stage) {
     var items = parsed.items, notes = [], changed = 0;
     function has(k) { return Object.prototype.hasOwnProperty.call(items, k); }
     function note(k, text, did) { notes.push(text); if (did) changed++; }
     // 收藏：按 key 去重并集（本机在前）
     if (has("catalogFavorites")) {
-      var curF = bkArr(bkRawParse("catalogFavorites", bkRawGet("catalogFavorites"))), remF = bkArr(bkRawParse("catalogFavorites", items.catalogFavorites)), seenF = {}, addF = 0;
+      var curF = bkArr(bkRawParse("catalogFavorites", read("catalogFavorites"))), remF = bkArr(bkRawParse("catalogFavorites", items.catalogFavorites)), seenF = {}, addF = 0;
       curF.forEach(function (f) { if (f && f.key) seenF[f.key] = 1; });
       remF.forEach(function (f) { if (f && f.key && !seenF[f.key]) { curF.push(f); seenF[f.key] = 1; addF++; } });
-      if (addF) bkRawSet("catalogFavorites", JSON.stringify(curF));
+      if (addF) stage("catalogFavorites", JSON.stringify(curF));
       note("catalogFavorites", addF ? "收藏 +" + addF : "收藏 无新增", addF > 0);
     }
     // 自定义分组：并集，最多 30 个
     if (has("catalogFavoriteGroups")) {
-      var curG = favoriteGroups().slice(), remG = bkArr(bkRawParse("catalogFavoriteGroups", items.catalogFavoriteGroups)), addG = 0, skipG = 0;
+      var curG = bkArr(bkRawParse("catalogFavoriteGroups", read("catalogFavoriteGroups"))), remG = bkArr(bkRawParse("catalogFavoriteGroups", items.catalogFavoriteGroups)), addG = 0, skipG = 0;
       remG.forEach(function (g) { g = String(g || "").trim(); if (!g || g === "未分组" || curG.indexOf(g) >= 0) return; if (curG.length >= 30) { skipG++; return; } curG.push(g); addG++; });
-      if (addG) bkRawSet("catalogFavoriteGroups", JSON.stringify(curG));
+      if (addG) stage("catalogFavoriteGroups", JSON.stringify(curG));
       note("catalogFavoriteGroups", addG ? ("分组 +" + addG + (skipG ? "（超 30 上限略过 " + skipG + "）" : "")) : "分组 无新增", addG > 0);
     }
     // 标签：只给当前存在的收藏补标签，每条 ≤8 个、标签 ≤24 字、全套 ≤80 个；不覆盖已有
     if (has("catalogTags")) {
-      var curT = tagsLoad(), remT = bkObj(bkRawParse("catalogTags", items.catalogTags)), favKeys = {}, totalT = 0, addT = 0, skipT = 0;
-      getFavorites().forEach(function (f) { if (f && f.key) favKeys[f.key] = 1; });
+      var curT = bkObj(bkRawParse(TAG_STORE_KEY, read(TAG_STORE_KEY))), remT = bkObj(bkRawParse("catalogTags", items.catalogTags)), favKeys = {}, totalT = 0, addT = 0, skipT = 0;
+      bkArr(bkRawParse("catalogFavorites", read("catalogFavorites"))).forEach(function (f) { if (f && f.key) favKeys[f.key] = 1; });
       Object.keys(curT).forEach(function (k) { if (Array.isArray(curT[k]) && favKeys[k]) totalT += curT[k].length; });
       Object.keys(remT).forEach(function (k) {
         if (!favKeys[k] || !Array.isArray(remT[k])) return;
@@ -5281,78 +5398,80 @@
         });
         if (list.length) curT[k] = list;
       });
-      if (addT) tagsSave(curT);
+      if (addT) stage(TAG_STORE_KEY, JSON.stringify(curT));
       note("catalogTags", addT ? ("标签 +" + addT + (skipT ? "（超上限略过 " + skipT + "）" : "")) : "标签 无新增", addT > 0);
     }
     // 分组颜色与排序：颜色只补缺，排序只追加未出现过的组名
     if (has("catalogFavoriteGroupMeta")) {
-      var rm = bkObj(bkRawParse("catalogFavoriteGroupMeta", items.catalogFavoriteGroupMeta)), m = groupMetaLoad(), chM = 0;
+      var rm = bkObj(bkRawParse("catalogFavoriteGroupMeta", items.catalogFavoriteGroupMeta)), m = bkObj(bkRawParse(GROUP_META_KEY, read(GROUP_META_KEY))), chM = 0;
+      m.colors = bkObj(m.colors);
+      m.order = bkArr(m.order);
       Object.keys(bkObj(rm.colors)).forEach(function (g) { var c = rm.colors[g]; if (g !== "未分组" && /^#[0-9a-fA-F]{6}$/.test(c) && !m.colors[g]) { m.colors[g] = String(c).toLowerCase(); chM++; } });
       bkArr(rm.order).forEach(function (g) { if (g && m.order.indexOf(g) < 0) { m.order.push(g); chM++; } });
-      if (chM) groupMetaSave(m);
+      if (chM) stage(GROUP_META_KEY, JSON.stringify(m));
       note("catalogFavoriteGroupMeta", chM ? ("分组颜色/排序 +" + chM) : "分组颜色/排序 无新增", chM > 0);
     }
     // 最近播放：按 key 并集，按 at 倒序，最多 40 条
     if (has("catalogRecent")) {
-      var curR = bkArr(bkRawParse("catalogRecent", bkRawGet("catalogRecent"))), remR = bkArr(bkRawParse("catalogRecent", items.catalogRecent)), seenR = {}, addR = 0;
+      var curR = bkArr(bkRawParse("catalogRecent", read("catalogRecent"))), remR = bkArr(bkRawParse("catalogRecent", items.catalogRecent)), seenR = {}, addR = 0;
       curR.forEach(function (r) { if (r && r.key) seenR[r.key] = 1; });
       remR.forEach(function (r) { if (r && r.key && !seenR[r.key]) { curR.push(r); seenR[r.key] = 1; addR++; } });
-      if (addR) { curR.sort(function (a, b) { return (Number(b.at) || 0) - (Number(a.at) || 0); }); bkRawSet("catalogRecent", JSON.stringify(curR.slice(0, 40))); }
+      if (addR) { curR.sort(function (a, b) { return (Number(b.at) || 0) - (Number(a.at) || 0); }); stage("catalogRecent", JSON.stringify(curR.slice(0, 40))); }
       note("catalogRecent", addR ? "最近播放 +" + addR : "最近播放 无新增", addR > 0);
     }
     // 播放队列：本机队列为空时才采用备份里的队列
     if (has("catalogPlayQueue")) {
-      var curQ = bkObj(bkRawParse("catalogPlayQueue", bkRawGet("catalogPlayQueue"))), remQ = bkObj(bkRawParse("catalogPlayQueue", items.catalogPlayQueue));
+      var curQ = bkObj(bkRawParse("catalogPlayQueue", read("catalogPlayQueue"))), remQ = bkObj(bkRawParse("catalogPlayQueue", items.catalogPlayQueue));
       var didQ = false;
-      if (!bkArr(curQ.items).length && bkArr(remQ.items).length) { didQ = bkRawSet("catalogPlayQueue", items.catalogPlayQueue); }
+      if (!bkArr(curQ.items).length && bkArr(remQ.items).length) { didQ = stage("catalogPlayQueue", items.catalogPlayQueue); }
       note("catalogPlayQueue", didQ ? "播放队列 已采用备份（本机为空）" : "播放队列 保持本机", didQ);
     }
     // 质量标记：只补本机未标记的条目（本机已有标记优先）
     if (has("catalogQualityMarks")) {
-      var curQm = bkObj(bkRawParse("catalogQualityMarks", bkRawGet("catalogQualityMarks"))), remQm = bkObj(bkRawParse("catalogQualityMarks", items.catalogQualityMarks)), addQm = 0;
+      var curQm = bkObj(bkRawParse("catalogQualityMarks", read("catalogQualityMarks"))), remQm = bkObj(bkRawParse("catalogQualityMarks", items.catalogQualityMarks)), addQm = 0;
       Object.keys(remQm).forEach(function (t) { if (curQm[t]) return; var v = remQm[t]; var mk = (v && typeof v === "object") ? v.mark : v; if (qmValid(mk)) { curQm[t] = (v && typeof v === "object") ? { mark: mk, at: Number(v.at || 0) || 0 } : { mark: mk, at: 0 }; addQm++; } });
-      if (addQm) bkRawSet("catalogQualityMarks", JSON.stringify(curQm));
+      if (addQm) stage("catalogQualityMarks", JSON.stringify(curQm));
       note("catalogQualityMarks", addQm ? "质量标记 +" + addQm : "质量标记 无新增", addQm > 0);
     }
     // 榜单试听计数：只补本机没有记录的条目（本机已有记录优先，不覆盖）
     if (has("catalogChartPlays")) {
-      var curCp = bkObj(bkRawParse("catalogChartPlays", bkRawGet("catalogChartPlays"))), remCp = bkObj(bkRawParse("catalogChartPlays", items.catalogChartPlays)), addCp = 0;
+      var curCp = bkObj(bkRawParse("catalogChartPlays", read("catalogChartPlays"))), remCp = bkObj(bkRawParse("catalogChartPlays", items.catalogChartPlays)), addCp = 0;
       Object.keys(remCp).forEach(function (id) {
         if (curCp[id]) return;
         var rv = remCp[id], rn = (rv && typeof rv === "object") ? (parseInt(rv.n, 10) || 0) : 0;
         if (rn > 0) { curCp[id] = { n: rn, at: Number(rv.at) || 0 }; addCp++; }
       });
-      if (addCp) bkRawSet("catalogChartPlays", JSON.stringify(curCp));
+      if (addCp) stage("catalogChartPlays", JSON.stringify(curCp));
       note("catalogChartPlays", addCp ? "榜单试听计数 +" + addCp : "榜单试听计数 无新增", addCp > 0);
     }
     // 搜索历史：本机在前、备份追加，最多 8 条
     if (has("catalogSearchHistory")) {
-      var curS = bkArr(bkRawParse("catalogSearchHistory", bkRawGet("catalogSearchHistory"))), remS = bkArr(bkRawParse("catalogSearchHistory", items.catalogSearchHistory)), addS = 0;
+      var curS = bkArr(bkRawParse("catalogSearchHistory", read("catalogSearchHistory"))), remS = bkArr(bkRawParse("catalogSearchHistory", items.catalogSearchHistory)), addS = 0;
       remS.forEach(function (x) { x = String(x || "").trim(); if (x && curS.indexOf(x) < 0 && curS.length < 8) { curS.push(x); addS++; } });
-      if (addS) bkRawSet("catalogSearchHistory", JSON.stringify(curS.slice(0, 8)));
+      if (addS) stage("catalogSearchHistory", JSON.stringify(curS.slice(0, 8)));
       note("catalogSearchHistory", addS ? "搜索历史 +" + addS : "搜索历史 无新增", addS > 0);
     }
     // 已保存筛选：按 name + hash 去重追加，最多 60 条
     if (has("catalogFilters")) {
-      var curFt = bkArr(bkRawParse("catalogFilters", bkRawGet("catalogFilters"))), remFt = bkArr(bkRawParse("catalogFilters", items.catalogFilters)), sig = {}, addFt = 0;
+      var curFt = bkArr(bkRawParse("catalogFilters", read("catalogFilters"))), remFt = bkArr(bkRawParse("catalogFilters", items.catalogFilters)), sig = {}, addFt = 0;
       curFt.forEach(function (x) { if (x) sig[(x.name || "") + "|" + (x.hash || "")] = 1; });
       remFt.forEach(function (x) { if (x && typeof x === "object") { var k2 = (x.name || "") + "|" + (x.hash || ""); if (!sig[k2] && curFt.length < 60) { curFt.push(x); sig[k2] = 1; addFt++; } } });
-      if (addFt) bkRawSet("catalogFilters", JSON.stringify(curFt));
+      if (addFt) stage("catalogFilters", JSON.stringify(curFt));
       note("catalogFilters", addFt ? "已保存筛选 +" + addFt : "已保存筛选 无新增", addFt > 0);
     }
     // 入库记录：按内容签名去重追加，最多 60 条
     if (has("catalogIntakeHistory")) {
-      var curH = bkArr(bkRawParse("catalogIntakeHistory", bkRawGet("catalogIntakeHistory"))), remH = bkArr(bkRawParse("catalogIntakeHistory", items.catalogIntakeHistory)), sigH = {}, addH = 0;
+      var curH = bkArr(bkRawParse("catalogIntakeHistory", read("catalogIntakeHistory"))), remH = bkArr(bkRawParse("catalogIntakeHistory", items.catalogIntakeHistory)), sigH = {}, addH = 0;
       curH.forEach(function (x) { if (x) sigH[JSON.stringify(x)] = 1; });
       remH.forEach(function (x) { if (x && typeof x === "object") { var s2 = JSON.stringify(x); if (!sigH[s2] && curH.length < 60) { curH.push(x); sigH[s2] = 1; addH++; } } });
-      if (addH) bkRawSet("catalogIntakeHistory", JSON.stringify(curH.slice(0, 60)));
+      if (addH) stage("catalogIntakeHistory", JSON.stringify(curH.slice(0, 60)));
       note("catalogIntakeHistory", addH ? "入库记录 +" + addH : "入库记录 无新增", addH > 0);
     }
     // 入库设置 / 主题 / 显示模式 / 引导标记：本机没有该键时才采用备份
     ["catalogIntakeSettings", "catalogTheme", "catalogDisplayMode", "catalogPwaGuideSeen"].forEach(function (k) {
       if (!has(k)) return;
       var did = false;
-      if (bkRawGet(k) === null) did = bkRawSet(k, items[k]);
+      if (read(k) === null) did = stage(k, items[k]);
       note(k, (bkSpec(k) || {}).label + (did ? " 已采用备份（本机未设置）" : " 保持本机"), did);
     });
     return { changed: changed, notes: notes };
@@ -5393,8 +5512,8 @@
       '<p class="bk-meta">' + meta + '</p>' +
       '<div class="qm-table-wrap"><table class="qm-table bk-table"><thead><tr><th>键名 / 内容</th><th class="num">本机现有</th><th class="num">备份内容</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       skipHtml + unkHtml +
-      '<div class="bk-actions"><button type="button" class="primary-action small" id="bk-apply-replace" title="先清空本机这些键，再完全按备份写入（还原到备份时的状态）">覆盖恢复</button><button type="button" class="ghost small" id="bk-apply-merge" title="保留本机现有数据，把备份里多出来的收藏 / 标签 / 分组 / 标记等合并进来">合并恢复（保留本机）</button><button type="button" class="ghost small" id="bk-cancel">取消</button></div>' +
-      '<p class="bk-note">覆盖恢复：本机有而备份没有的键会被清空；备份里校验未通过的键不会被写入也不会被清空。合并恢复：收藏按 key 去重、标签只增不覆盖、质量标记只补未标记的条目、分组颜色只补缺。<b>两种方式恢复前都建议先点上方「导出备份 JSON」存一份当前状态。</b></p></section>';
+      '<div class="bk-actions"><button type="button" class="primary-action small" id="bk-apply-replace" title="写入备份后清理备份不含的个人数据">覆盖恢复</button><button type="button" class="ghost small" id="bk-apply-merge" title="保留本机现有数据，把备份里多出来的收藏 / 标签 / 分组 / 标记等合并进来">合并恢复（保留本机）</button><button type="button" class="ghost small" id="bk-cancel">取消</button></div>' +
+      '<p class="bk-note">覆盖恢复：本机有而备份没有的键会被清空；备份校验失败时不会写入任何数据。合并恢复：收藏按 key 去重、标签只增不覆盖、质量标记只补未标记的条目、分组颜色只补缺。<b>两种方式恢复前都建议先点上方「导出备份 JSON」存一份当前状态。</b></p></section>';
   }
   function renderBackup() {
     var bp = $("backup-panel"); if (!bp) return;
@@ -5426,7 +5545,7 @@
       '<h4>本机个人数据（即将包含在备份里的键）</h4>' +
       '<div class="qm-table-wrap"><table class="qm-table bk-table"><thead><tr><th>键名 / 内容</th><th>条数</th><th class="num">大小</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
       '<div id="bk-preview-wrap">' + prevHtml + '</div>' +
-      '<p class="stat-foot">备份只包含本机浏览器 localStorage 里的个人数据（收藏 / 标签 / 分组颜色与排序 / 最近播放 / 播放队列 / 质量标记 / 搜索与筛选历史 / 入库记录与设置 / 主题与显示模式），不包含索引与音频文件（index/、D:\\铃声音效合集 保持只读）。恢复只写本机 localStorage，不会写入索引，也不会修改任何原始文件；恢复后页面会自动刷新状态。</p>';
+      '<p class="stat-foot">备份只包含本机浏览器 localStorage 里的个人数据（收藏 / 标签 / 分组颜色与排序 / 最近播放 / 播放队列 / 质量标记 / 搜索与筛选历史 / 入库记录与设置 / 主题与显示模式），不包含索引与音频文件（索引和素材库保持只读）。恢复只写本机 localStorage，不会写入索引，也不会修改任何原始文件；恢复后页面会自动刷新状态。</p>';
   }
   function backupAfterApply() {
     backupApplyState();
@@ -5444,14 +5563,16 @@
         var p = BK_PENDING.parsed, nApply = Object.keys(p.items).length;
         if (!window.confirm("覆盖恢复会用备份（" + (p.exported_at || "未知时间") + "）替换本机现有的这些个人数据：共写入 " + nApply + " 个键；本机有而备份没有的键会被清空。\n此操作只影响本机浏览器 localStorage，建议先导出当前状态留底。确定覆盖恢复吗？")) return;
         var rr = backupReplace(p);
+        if (rr.failed) { notify(rr.error, "error", 6000); return; }
         BK_PENDING = null;
-        notify("已覆盖恢复 " + rr.n + " 个键" + (rr.cleared ? "，清空 " + rr.cleared + " 个备份里没有的键" : "") + (rr.bad ? "，" + rr.bad + " 个校验未通过的键保持原样" : "") + (rr.failed ? "，" + rr.failed + " 个写入失败" : ""), "success", 3600);
+        notify("已覆盖恢复 " + rr.n + " 个键" + (rr.cleared ? "，清空 " + rr.cleared + " 个备份里没有的键" : ""), "success", 3600);
         backupAfterApply();
         return;
       }
       if (t.closest("#bk-apply-merge")) {
         if (!BK_PENDING) return;
         var pm = BK_PENDING.parsed, rm = backupMerge(pm);
+        if (rm.failed) { notify(rm.error, "error", 6000); return; }
         BK_PENDING = null;
         notify("已合并恢复：更新 " + rm.changed + " 个键（" + rm.notes.join("；") + "）", "success", 4200);
         backupAfterApply();
@@ -5483,10 +5604,21 @@
   }
 
   var NAV_ACTIVE_ACTION = null;
-  var NAV_MORPH_TIMER = 0;
+  var LG = { targets: [], animations: new Set(), mode: "basic", motion: false, nav: null, index: 0, resize: 0, paint: 0 };
+  function lgAnimate(el, frames, duration) {
+    if (!el || !el.animate || !LG.motion || LG.mode !== "full" || document.hidden) return;
+    if (el._lgAnimation) el._lgAnimation.cancel();
+    var animation = el.animate(frames, { duration: duration, easing: "ease-out" });
+    el._lgAnimation = animation;
+    LG.animations.add(animation);
+    animation.onfinish = animation.oncancel = function () {
+      LG.animations.delete(animation);
+      if (el._lgAnimation === animation) el._lgAnimation = null;
+    };
+  }
+
   function syncArchiveNavigation(action, opts) {
-    opts = opts || {};
-    var instant = !!opts.instant || NAV_ACTIVE_ACTION === null;
+    var instant = !!(opts && opts.instant) || NAV_ACTIVE_ACTION === null;
     var groups = document.querySelectorAll(".archive-nav, .mobile-bottom-nav");
     Array.prototype.forEach.call(groups, function (group) {
       Array.prototype.forEach.call(group.querySelectorAll("[data-nav-action]"), function (x) {
@@ -5497,221 +5629,332 @@
     });
     var mobile = document.querySelector(".mobile-bottom-nav");
     if (mobile) {
-      var target = mobile.querySelector('[data-nav-action="' + action + '"]');
-      var navRect = mobile.getBoundingClientRect();
-      var liq = mobile.querySelector(".mobile-nav-liquid");
-      if (instant) mobile.classList.add("nav-resizing");
-      if (!target) {
-        mobile.classList.add("nav-no-active");
-      } else if (navRect.width > 0) {
-        var tabRect = target.getBoundingClientRect();
-        var prevX = parseFloat(mobile.style.getPropertyValue("--liquid-x"));
-        if (isNaN(prevX)) prevX = 6;
-        // 以底栏 padding-box 为原点计算，避免 1px 边框导致滑块与选中项错位
-        var nextX = tabRect.left - (navRect.left + mobile.clientLeft), nextW = tabRect.width;
-        var dx = nextX - prevX, stretch = Math.min(Math.abs(dx) * 0.16, 14);
-        mobile.style.setProperty("--liquid-x", nextX + "px");
-        mobile.style.setProperty("--liquid-w", nextW + "px");
-        mobile.style.setProperty("--liquid-stretch", stretch + "px");
-        mobile.style.setProperty("--liquid-dir", dx >= 0 ? "1" : "-1");
-        mobile.style.setProperty("--liquid-origin", dx >= 0 ? "0% 80%" : "100% 80%");
-        mobile.classList.remove("nav-no-active");
-        if (!instant) {
-          // 镜面高光跟随新的选中项，而不是停留在上一次点按位置
-          mobile.style.setProperty("--nav-light-x", (((nextX + nextW / 2) / navRect.width) * 100).toFixed(1) + "%");
-          mobile.style.setProperty("--nav-light-y", "10%");
+      var target = mobile.querySelector(".mobile-nav-item.on");
+      var liquid = mobile.querySelector(".mobile-nav-liquid");
+      mobile.classList.toggle("nav-no-active", !target);
+      if (target && liquid) {
+        // 与网格共用等分宽度，屏幕旋转时由 CSS 自动重排，不读取正在缩放的按钮尺寸。
+        var next = Number(target.getAttribute("data-nav-index"));
+        var delta = next - LG.index, distance = Math.abs(delta);
+        var duration = Math.min(420, 250 + distance * 32);
+        liquid.style.setProperty("--liquid-duration", duration + "ms");
+        liquid.style.setProperty("--liquid-index", String(next));
+        LG.index = next;
+        if (!instant && distance && LG.nav && LG.nav.visible) {
+          var gel = liquid.firstElementChild, stretch = Math.min(.22, .07 + distance * .024);
+          gel.style.transformOrigin = delta > 0 ? "22% 50%" : "78% 50%";
+          lgAnimate(gel, [
+            {transform:"scale(1)"}, {transform:"scale(" + (1 + stretch) + ",.93)",offset:.31},
+            {transform:"scale(.965,1.034)",offset:.71}, {transform:"scale(1)"}
+          ], duration + 30);
         }
       }
-      var playMorph = !instant && !!target && navRect.width > 0 && NAV_ACTIVE_ACTION !== action;
-      window.clearTimeout(NAV_MORPH_TIMER);
-      mobile.classList.remove("is-morphing");
-      if (liq) liq.classList.remove("lg-jelly");
-      if (playMorph) {
-        void mobile.offsetWidth;
-        mobile.classList.add("is-morphing");
-        if (liq) { void liq.offsetWidth; liq.classList.add("lg-jelly"); }
-        NAV_MORPH_TIMER = window.setTimeout(function () {
-          mobile.classList.remove("is-morphing");
-          var l = mobile.querySelector(".mobile-nav-liquid");
-          if (l) l.classList.remove("lg-jelly");
-        }, 640);
-      }
-      if (instant) {
-        // 首帧/尺寸变化时不要触发 0.54s 的滑动过渡；双 rAF 保证至少静默一帧
-        void mobile.offsetWidth;
-        window.requestAnimationFrame(function () {
-          window.requestAnimationFrame(function () { mobile.classList.remove("nav-resizing"); });
-        });
-      }
+      if (LG.nav) lgHome(LG.nav);
     }
     NAV_ACTIVE_ACTION = action;
   }
-  function bindNavLightSource(root) {
-    if (!root) return;
-    function setLight(clientX, clientY) {
-      var r = root.getBoundingClientRect();
-      if (!r.width || !r.height) return;
-      var x = Math.max(0, Math.min(100, ((clientX - r.left) / r.width) * 100));
-      var y = Math.max(-20, Math.min(120, ((clientY - r.top) / r.height) * 100));
-      root.style.setProperty("--nav-light-x", x.toFixed(1) + "%");
-      root.style.setProperty("--nav-light-y", y.toFixed(1) + "%");
-    }
-    root.addEventListener("pointermove", function (e) { setLight(e.clientX, e.clientY); });
-    root.addEventListener("pointerdown", function (e) { setLight(e.clientX, e.clientY); });
-    root.addEventListener("pointerleave", function () { root.style.setProperty("--nav-light-x", "30%"); root.style.setProperty("--nav-light-y", "-10%"); });
-    window.addEventListener("devicemotion", function (e) {
-      var a = e.accelerationIncludingGravity; if (!a || a.x === null) return;
-      var x = Math.max(0, Math.min(100, 50 - (a.x || 0) * 3.2));
-      var y = Math.max(-20, Math.min(120, 30 + (a.y || 0) * 3.2));
-      root.style.setProperty("--nav-light-x", x.toFixed(1) + "%");
-      root.style.setProperty("--nav-light-y", y.toFixed(1) + "%");
-    });
-  }
-  /* ---------- 液态玻璃升级（MagicOS 11 式）：真实边缘折射 + 向内流光 + 果冻按压 ---------- */
-  var LG = { ready: false, nav: null, mapKey: "" };
-  function lgSvgEl(id, filterId, mapId, dispId, scale) {
-    var svg = document.getElementById(id);
-    if (svg) return svg;
-    svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.id = id; svg.setAttribute("aria-hidden", "true");
+
+  /* 玻璃仅负责绘制，所有导航和播放动作仍由原处理器执行。 */
+  function lgSvgEl(t) {
+    var ns = "http://www.w3.org/2000/svg", id = "lg-fx-" + t.name;
+    var svg = document.createElementNS(ns, "svg");
     svg.setAttribute("width", "0"); svg.setAttribute("height", "0");
-    svg.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;overflow:hidden;pointer-events:none;opacity:0";
-    svg.innerHTML = '<defs><filter id="' + filterId + '" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">' +
-      '<feImage id="' + mapId + '" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"/>' +
-      '<feDisplacementMap id="' + dispId + '" in="SourceGraphic" in2="map" scale="' + (scale || 22) + '" xChannelSelector="R" yChannelSelector="G"/>' +
-      "</filter></defs>";
+    svg.setAttribute("aria-hidden", "true"); svg.style.position = "absolute";
+    svg.innerHTML = '<defs><filter id="' + id + '" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">' +
+      '<feImage x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"/>' +
+      '<feDisplacementMap in="SourceGraphic" in2="map" scale="' + t.scale + '" xChannelSelector="R" yChannelSelector="G"/>' +
+      '</filter></defs>';
     document.body.appendChild(svg);
-    return svg;
+    t.svg = svg;
+    t.image = svg.querySelector("feImage");
+    t.el.style.setProperty("--lg-map", "url(#" + id + ")");
   }
-  function lgBuildMap(w, h, radius, bezel, strength) {
-    // 用圆角矩形有向距离场生成位移贴图：中间中性灰(128,128)，边缘一圈按法线方向推拉像素
-    var cw = Math.max(2, Math.round(w)), ch = Math.max(2, Math.round(h));
+
+  function lgBuildMap(w, h, radii, bezel) {
+    // 在 CSS 像素中求距离与法线，网格只负责采样。每张图最多约 64K 像素，跳过中间的中性区。
+    var ratio = Math.min(1, Math.sqrt(65536 / (w * h)), 1280 / Math.max(w, h));
+    var cw = Math.max(2, Math.floor(w * ratio)), ch = Math.max(2, Math.floor(h * ratio));
     var cv = document.createElement("canvas"); cv.width = cw; cv.height = ch;
     var ctx = cv.getContext("2d");
     if (!ctx) return "";
-    var img = ctx.createImageData(cw, ch), data = img.data;
-    var hx = cw / 2, hy = ch / 2, r = Math.min(radius, hx, hy);
+    var img = ctx.createImageData(cw, ch), data = img.data, pixels = new Uint32Array(data.buffer);
+    data[0] = data[1] = data[2] = 128; data[3] = 255;
+    pixels.fill(pixels[0]);
+    var hx = w / 2, hy = h / 2, dx = w / cw, dy = h / ch;
+    var edge = Math.max.apply(Math, radii) + bezel;
+    var skip = Math.ceil(edge / dx);
     for (var y = 0; y < ch; y++) {
+      var py = (y + .5) * dy - hy, by = hy - Math.abs(py);
       for (var x = 0; x < cw; x++) {
-        var px = x + 0.5 - hx, py = y + 0.5 - hy;
-        var qx = Math.abs(px) - (hx - r), qy = Math.abs(py) - (hy - r);
-        var ax = Math.max(qx, 0), ay = Math.max(qy, 0);
-        var d = Math.sqrt(ax * ax + ay * ay) + Math.min(Math.max(qx, qy), 0) - r; // 负值在内部
-        var i = (y * cw + x) * 4;
-        var nx = 0, ny = 0, k = 0;
-        if (d > -bezel) {
-          k = Math.max(0, 1 + d / bezel); // 0=离边缘远，1=贴边
-          k = k * k * strength;
-          var gx = (qx > 0 ? (px < 0 ? -1 : 1) : 0), gy = (qy > 0 ? (py < 0 ? -1 : 1) : 0);
-          var gl = Math.sqrt(gx * gx + gy * gy) || 1;
-          nx = (gx / gl) * k; ny = (gy / gl) * k;
-        }
-        data[i] = 128 + nx * 127; data[i + 1] = 128 + ny * 127; data[i + 2] = 128; data[i + 3] = 255;
+        if (by >= edge && x === skip && cw > 2 * skip) x = cw - skip;
+        var px = (x + .5) * dx - hx, bx = hx - Math.abs(px);
+        var r = radii[py < 0 ? (px < 0 ? 0 : 1) : (px < 0 ? 3 : 2)];
+        var nx = 0, ny = 0, d;
+        if (bx < r && by < r) {
+          // 圆角沿圆心法线取样。直边（包括半径为零的矩形）沿最近边的法线取样。
+          var ax = r - bx, ay = r - by, len = Math.sqrt(ax * ax + ay * ay);
+          d = r - len; nx = ax / len; ny = ay / len;
+        } else if (bx < by) { d = bx; nx = 1; }
+        else { d = by; ny = 1; }
+        if (d >= bezel) continue;
+        var k = 1 - Math.max(0, d) / bezel, i = (y * cw + x) * 4;
+        k = 127 * k * k;
+        data[i] = 128 + (px < 0 ? nx : -nx) * k;
+        data[i + 1] = 128 + (py < 0 ? ny : -ny) * k;
       }
     }
     ctx.putImageData(img, 0, 0);
-    try { return cv.toDataURL("image/png"); } catch (e) { return ""; }
+    return cv.toDataURL("image/png");
   }
-  var LG_TARGETS = [
-    { sel: ".mobile-bottom-nav", cls: "lg-on", svg: "lg-fx-svg", filter: "lg-fx-nav", map: "lg-fx-map", disp: "lg-fx-disp", scale: 30, bezel: 30, strength: 1.0, flow: "linear-gradient(135deg,rgba(255,255,255,calc(var(--glass-tint,.16)*1.5)) 0%,rgba(255,255,255,var(--glass-tint,.16)) 38%,rgba(255,255,255,calc(var(--glass-tint,.16)*.35)) 100%),radial-gradient(90% 70% at 86% 100%,color-mix(in srgb,var(--accent) 16%,transparent),transparent 52%)" },
-    { sel: ".topbar", cls: "lg-on", svg: "lg-fx-svg-top", filter: "lg-fx-top", map: "lg-fx-map-top", disp: "lg-fx-disp-top", scale: 18, bezel: 22, strength: 0.6, flow: "" },
-    { sel: "#drawer", cls: "lg-on", svg: "lg-fx-svg-drawer", filter: "lg-fx-drawer", map: "lg-fx-map-drawer", disp: "lg-fx-disp-drawer", scale: 24, bezel: 28, strength: 0.75, flow: "" },
-    { sel: ".sidebar", cls: "lg-on", svg: "lg-fx-svg-side", filter: "lg-fx-side", map: "lg-fx-map-side", disp: "lg-fx-disp-side", scale: 14, bezel: 18, strength: 0.5, flow: null },
-    { sel: ".now-playing", cls: "lg-on", svg: "lg-fx-svg-now", filter: "lg-fx-now", map: "lg-fx-map-now", disp: "lg-fx-disp-now", scale: 18, bezel: 20, strength: 0.8, flow: "linear-gradient(135deg,rgba(255,255,255,calc(var(--glass-tint,.16)*1.4)) 0%,rgba(255,255,255,calc(var(--glass-tint,.16)*.4)) 45%,rgba(255,255,255,0) 100%),radial-gradient(80% 120% at 12% 0%,color-mix(in srgb,var(--accent) 14%,transparent),transparent 60%)" },
-    { sel: ".player-controls", cls: "lg-on", svg: "lg-fx-svg-ctl", filter: "lg-fx-ctl", map: "lg-fx-map-ctl", disp: "lg-fx-disp-ctl", scale: 14, bezel: 16, strength: 0.6, flow: "linear-gradient(135deg,rgba(255,255,255,calc(var(--glass-tint,.16)*1.2)) 0%,rgba(255,255,255,0) 70%)" }
-  ];
+
+  function lgRelease(t) {
+    t.el.classList.remove("lg-lens");
+    if (t.svg) {
+      t.svg.remove();
+      t.el.style.removeProperty("--lg-map");
+      t.image = t.svg = t.key = null;
+    }
+  }
+
   function lgRefreshTarget(t) {
-    var el = t.el || document.querySelector(t.sel);
-    if (!el) return;
-    t.el = el;
-    var r = el.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    var cs = getComputedStyle(el);
-    var radius = Math.min(parseFloat(cs.borderRadius) || 0, Math.min(r.width, r.height) / 2);
-    if (t.sel === ".topbar") radius = 18; // 顶栏只有底部切角，用圆角近似边缘折射带
-    var w = Math.round(r.width), h = Math.round(r.height);
-    var key = w + "x" + h + "r" + Math.round(radius) + "b" + t.bezel;
-    if (key === t.mapKey) return;
-    var svg = lgSvgEl(t.svg, t.filter, t.map, t.disp, t.scale);
-    var map = document.getElementById(t.map);
-    var href = lgBuildMap(r.width, r.height, radius, Math.min(t.bezel, Math.min(r.width, r.height) * 0.42), t.strength);
-    if (!map || !href) return;
-    var filterEl = document.getElementById(t.filter);
-    if (filterEl) {
-      var fe = filterEl.querySelector("feImage");
-      if (fe) { fe.setAttribute("width", String(w)); fe.setAttribute("height", String(h)); }
+    if (!t.visible || !LG.refract || !t.rect) return;
+    var w = Math.round(t.rect.width), h = Math.round(t.rect.height);
+    var key = [w, h, t.radii.join(",")].join("/");
+    if (key !== t.key) {
+      var url = lgBuildMap(w, h, t.radii, Math.min(t.bezel, h * .34, w * .34));
+      if (!url) return;
+      if (!t.svg) lgSvgEl(t);
+      t.image.setAttribute("width", String(w)); t.image.setAttribute("height", String(h));
+      t.image.setAttribute("href", url);
+      t.key = key;
     }
-    map.setAttribute("href", href);
-    map.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", href);
-    t.mapKey = key;
+    if (!t.el.classList.contains("lg-lens")) t.el.classList.add("lg-lens");
   }
-  function lgRefreshAll() {
-    for (var i = 0; i < LG_TARGETS.length; i++) {
-      try { lgRefreshTarget(LG_TARGETS[i]); } catch (e) { /* 单个目标失败不影响其它 */ }
-    }
+
+  // 缓存位置，事件只提交最后一个样本。只移动光斑，不改父容器的渐变。
+  function lgCanLight(t) {
+    return LG.mode === "full" && LG.motion && !document.hidden && t.visible;
   }
-  function initLiquidGlass() {
-    if (LG.ready) return;
-    var ua = navigator.userAgent || "";
-    var isChromium = /Chrome|Chromium|Edg\//.test(ua) && !/Firefox/.test(ua);
-    if (!isChromium) return; // 仅 Chromium 支持 backdrop-filter: url(#filter)；其他浏览器保持原有 blur() 玻璃
-    // 低端设备 / 省流模式自动降级：不做 SVG 位移折射，保留 CSS blur() 玻璃，降低合成开销
-    var cores = navigator.hardwareConcurrency || 8;
-    var mem = navigator.deviceMemory || 8;
-    var conn = navigator.connection || {};
-    if (conn.saveData || mem <= 2 || (cores <= 4 && mem <= 4)) {
-      try { document.documentElement.classList.add("lg-lite"); } catch (e) {}
-      return;
+
+  function lgFade(t) {
+    if (t.frame) cancelAnimationFrame(t.frame);
+    t.frame = 0;
+    if (t.layer && t.layer.classList.contains("is-lit")) t.layer.classList.remove("is-lit");
+  }
+
+  function lgPoint(t, x, y, home) {
+    if (!lgCanLight(t)) return;
+    t.x = x; t.y = y; t.home = home;
+    if (t.frame) return;
+    t.frame = requestAnimationFrame(function () {
+      t.frame = 0;
+      if (!lgCanLight(t)) return;
+      if (t.moved) { t.rect = t.el.getBoundingClientRect(); t.moved = false; }
+      var r = t.rect;
+      if (!r.width || !r.height) return;
+      var left = Math.round(t.home ? r.width * t.x : t.x - r.left);
+      var top = Math.round(t.home ? r.height * t.y : t.y - r.top);
+      var scroll = t.name === "side" ? t.el.scrollTop : 0;
+      if (!t.layer) {
+        t.layer = document.createElement("span");
+        t.layer.className = "lg-light";
+        t.layer.setAttribute("aria-hidden", "true");
+        t.spot = t.layer.appendChild(document.createElement("i"));
+        t.el.appendChild(t.layer);
+      }
+      if (scroll !== t.scroll) {
+        t.scroll = scroll;
+        if (t.name === "side") t.layer.style.transform = "translateY(" + scroll + "px)";
+      }
+      if (t.left == null || Math.abs(t.left - left) + Math.abs(t.top - top) >= 2) {
+        t.spot.style.setProperty("--lg-position", "translate3d(" + left + "px," + top + "px,0)");
+        t.left = left; t.top = top;
+      }
+      if (!t.layer.classList.contains("is-lit")) t.layer.classList.add("is-lit");
+    });
+  }
+
+  function lgHome(t) {
+    if (t === LG.nav && lgCanLight(t) && !t.el.classList.contains("nav-no-active")) {
+      lgPoint(t, (LG.index + .5) / t.count, .18, true);
+    } else lgFade(t);
+  }
+
+  function lgBindLight(t) {
+    var el = t.el;
+    function follow(e) {
+      if (!lgCanLight(t)) return;
+      if (t === LG.nav) t.touched = performance.now();
+      lgPoint(t, e.clientX, e.clientY, false);
     }
-    LG.ready = true;
-    for (var i = 0; i < LG_TARGETS.length; i++) {
-      var t = LG_TARGETS[i], el = document.querySelector(t.sel);
-      if (!el) continue;
-      t.el = el;
-      if (el.classList.contains("lg-refract")) continue;
-      el.classList.add("lg-refract");
-      if (t.flow !== null) {
-        // flow === null 的目标（侧栏）直接用自己的 backdrop-filter，不插流光层
-        if (!el.querySelector(":scope > .lg-flow")) {
-          var flow = document.createElement("div");
-          flow.className = "lg-flow"; flow.setAttribute("aria-hidden", "true");
-          if (t.flow) flow.style.background = t.flow;
-          el.insertBefore(flow, el.firstChild);
+    function leave() { lgHome(t); }
+    el.addEventListener("pointerenter", function () { t.moved = true; });
+    el.addEventListener("pointermove", follow, { passive: true });
+    el.addEventListener("pointerdown", follow, { passive: true });
+    el.addEventListener("pointerleave", leave);
+    el.addEventListener("pointercancel", leave);
+    el.addEventListener("pointerup", function (e) { if (e.pointerType !== "mouse") leave(); });
+    if (t.name === "side") el.addEventListener("scroll", leave, { passive: true });
+  }
+
+  function lgTilt(e) {
+    var t = LG.nav, a = e.accelerationIncludingGravity;
+    if (!a || a.x == null || !lgCanLight(t)) return;
+    // 触摸优先。只接受已授权的传感器事件，不主动请求权限。
+    var now = performance.now();
+    if (now - t.touched < 950 || now - t.lastTilt < 80) return;
+    t.lastTilt = now;
+    var x = (LG.index + .5) / t.count - a.x * .018;
+    lgPoint(t, Math.max(0, Math.min(1, x)), .24 + (a.y || 0) * .02, true);
+  }
+
+  function lgWatchTilt() {
+    var active = !!(LG.nav && lgCanLight(LG.nav) && window.DeviceMotionEvent);
+    if (active === LG.tilting) return;
+    LG.tilting = active;
+    if (active) window.addEventListener("devicemotion", lgTilt, { passive: true });
+    else window.removeEventListener("devicemotion", lgTilt);
+  }
+
+  function lgMeasure() {
+    LG.paint = 0;
+    if (document.hidden) return;
+    // 先批量读尺寸，再写样式。关闭的抽屉虽有布局尺寸，也不生成贴图。
+    LG.targets.forEach(function (t) {
+      var el = t.el;
+      var visible = !el.hidden && (t.name !== "drawer" || el.classList.contains("open"));
+      var r = visible && el.getBoundingClientRect();
+      t.visible = !!(r && r.width && r.height);
+      if (!t.visible) return;
+      t.rect = r; t.moved = false;
+      if (!LG.refract) return;
+      var cs = getComputedStyle(el);
+      t.radii = [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius]
+        .map(function (v) { return Math.min(parseFloat(v) || 0, r.width / 2, r.height / 2); });
+    });
+    LG.targets.forEach(function (t) {
+      if (t.heightVar) {
+        var h = t.visible ? Math.ceil(t.rect.height) : 0;
+        if (h !== t.height) {
+          t.height = h;
+          if (h) document.documentElement.style.setProperty(t.heightVar, h + "px");
+          else document.documentElement.style.removeProperty(t.heightVar);
         }
       }
-      el.classList.add(t.cls);
-      // 顶栏 / 抽屉 处于文档流最外层，需保证其子内容在流光层之上
-      Array.prototype.forEach.call(el.children, function (c) {
-        if (!c.classList.contains("lg-flow") && !c.classList.contains("mobile-nav-liquid")) { try { c.style.position = c.style.position || "relative"; c.style.zIndex = c.style.zIndex || "2"; } catch (e) {} }
+      if (!t.visible) {
+        lgFade(t);
+        if (t.el.classList.contains("lg-lens")) t.el.classList.remove("lg-lens");
+        return;
+      }
+      if (t === LG.nav) {
+        if (!t.el.classList.contains("nav-ready")) t.el.classList.add("nav-ready");
+        lgHome(t);
+      }
+    });
+    lgWatchTilt();
+    // 拖拽窗口时只在大小稳定后更新位移图，隐藏再显示复用上一张。
+    clearTimeout(LG.resize);
+    if (LG.refract) LG.resize = setTimeout(function () {
+      if (document.hidden) return;
+      LG.targets.forEach(function (t) {
+        try { lgRefreshTarget(t); }
+        catch (e) { lgRelease(t); } // 无法生成单张图时继续使用 CSS 磨砂层
       });
-    }
-    lgRefreshAll();
-    var rt;
-    window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(lgRefreshAll, 160); });
-    // 抽屉打开时尺寸才可测，打开后再刷新一次
-    var dr = document.getElementById("drawer");
-    if (dr && window.MutationObserver) {
-      try { new MutationObserver(function () { if (dr.classList.contains("open")) setTimeout(lgRefreshAll, 30); }).observe(dr, { attributes: true, attributeFilter: ["class"] }); } catch (e) {}
-    }
-    // 播放条默认 hidden，显示后尺寸才可测
-    if (window.MutationObserver) {
-      ["now-playing", "player-controls"].forEach(function (id) {
-        var el = document.getElementById(id);
-        if (!el) return;
-        try { new MutationObserver(function () { if (!el.hidden) setTimeout(lgRefreshAll, 30); }).observe(el, { attributes: true, attributeFilter: ["hidden"] }); } catch (e) {}
-      });
-    }
-    // 卡片按下果冻反馈（事件委托，不逐卡绑定）
-    document.addEventListener("pointerdown", function (e) {
-      var t = e.target;
-      if (!t || !t.closest) return;
-      if (t.closest("select,option,button,a,input,label")) return;
-      var c = t.closest(".card");
-      if (!c) return;
-      c.classList.remove("lg-tap"); void c.offsetWidth; c.classList.add("lg-tap");
-      setTimeout(function () { c.classList.remove("lg-tap"); }, 360);
-    }, true);
+    }, 90);
   }
+
+  function lgSchedule() {
+    if (!LG.paint && !document.hidden) LG.paint = requestAnimationFrame(lgMeasure);
+  }
+
+  function initLiquidGlass() {
+    var root = document.documentElement, conn = navigator.connection || {};
+    var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    var reduceGlass = window.matchMedia("(prefers-reduced-transparency: reduce)");
+    var forced = window.matchMedia("(forced-colors: active)");
+    var supports = window.CSS && CSS.supports;
+    var blur = supports && (CSS.supports("backdrop-filter", "blur(1px)") || CSS.supports("-webkit-backdrop-filter", "blur(1px)"));
+    var svg = blur && window.SVGFEDisplacementMapElement && window.SVGFEImageElement &&
+      CSS.supports("backdrop-filter", "blur(10px) url(#lg-fx-nav)");
+    var resize = window.ResizeObserver && new ResizeObserver(lgSchedule);
+
+    function configure() {
+      var memory = navigator.deviceMemory || 8;
+      var low = conn.saveData || memory <= 2 || (navigator.hardwareConcurrency <= 4 && memory <= 4);
+      LG.mode = !blur || reduceGlass.matches || forced.matches ? "basic" : low ? "lite" : "full";
+      LG.motion = !reduceMotion.matches && LG.mode !== "basic";
+      LG.refract = svg && LG.mode === "full";
+      root.classList.toggle("lg-basic", LG.mode === "basic");
+      root.classList.toggle("lg-lite", LG.mode === "lite");
+      root.classList.toggle("lg-still", !LG.motion);
+      if (!LG.motion || LG.mode !== "full") LG.animations.forEach(function (a) { a.cancel(); });
+      LG.targets.forEach(function (t) {
+        if (!LG.refract) lgRelease(t);
+        if (!lgCanLight(t)) lgFade(t);
+      });
+      lgWatchTilt();
+      lgSchedule();
+    }
+
+    // 各组件独立缓存。播放条会重建内容，材质留在容器，光斑仅在交互时插入。
+    function add(selector, name, scale, bezel, heightVar) {
+      var el = document.querySelector(selector);
+      if (!el) return;
+      var t = { el: el, name: name, scale: scale, bezel: bezel, heightVar: heightVar, height: 0 };
+      LG.targets.push(t);
+      if (name === "nav") {
+        LG.nav = t;
+        t.count = el.querySelectorAll("[data-nav-index]").length;
+        if (t.count) el.style.setProperty("--nav-count", String(t.count));
+        t.touched = t.lastTilt = 0;
+      }
+      if (name !== "drawer") lgBindLight(t);
+      if (resize) resize.observe(el);
+      if (name === "drawer" && window.MutationObserver) {
+        new MutationObserver(lgSchedule).observe(el, {attributes: true, attributeFilter: ["aria-hidden"]});
+      }
+      if (name === "now" && window.MutationObserver) {
+        new MutationObserver(function () {
+          if (t.layer && !el.contains(t.layer)) { lgFade(t); t.layer = t.spot = t.left = null; }
+        }).observe(el, { childList: true });
+      }
+      if (!resize && window.MutationObserver && name !== "drawer") {
+        new MutationObserver(lgSchedule).observe(el, {attributes: true, attributeFilter: ["hidden", "class"]});
+      }
+    }
+    add(".mobile-bottom-nav", "nav", 24, 15);
+    add(".topbar", "top", 15, 13, "--lg-header-h");
+    add(".sidebar", "side", 12, 10);
+    add("#drawer", "drawer", 17, 14);
+    add(".now-playing", "now", 17, 11, "--lg-playing-h");
+    add(".player-controls", "ctl", 14, 10, "--lg-controls-h");
+    [reduceMotion, reduceGlass, forced, conn].forEach(function (source) {
+      if (source.addEventListener) source.addEventListener("change", configure);
+      else if (source.addListener) source.addListener(configure);
+    });
+    window.addEventListener("resize", lgSchedule);
+    window.addEventListener("scroll", function () {
+      LG.targets.forEach(function (t) { if (t.name === "side" || t.name === "top") t.moved = true; });
+    }, { passive: true });
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        clearTimeout(LG.resize);
+        if (LG.paint) cancelAnimationFrame(LG.paint);
+        LG.paint = 0;
+        LG.targets.forEach(lgFade);
+        LG.animations.forEach(function (a) { a.cancel(); });
+        lgWatchTilt();
+      } else lgSchedule();
+    });
+    document.addEventListener("pointerdown", function (e) {
+      if (!LG.motion || LG.mode !== "full" || !e.target.closest ||
+          e.target.closest("select,option,button,a,input,label")) return;
+      var card = e.target.closest(".card");
+      if (card) lgAnimate(card, [{transform:"scale(1)"},{transform:"scale(.985)",offset:.32},{transform:"scale(1)"}], 235);
+    }, true);
+    configure();
+  }
+
   function handleArchiveNavigation(action) {
     if (!action) return;
     if (action === "all") { S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.page = 1; }
@@ -5736,7 +5979,7 @@
   }
   function bindArchiveNavigation(root) {
     if (!root) return;
-    var isMobile = root.classList.contains("mobile-bottom-nav");
+    var isMobile = root.classList.contains("mobile-bottom-nav"), lastIcon;
     function pressEnd() { if (isMobile) root.classList.remove("is-pressing"); }
     if (isMobile) {
       root.addEventListener("pointerdown", function (e) {
@@ -5755,8 +5998,13 @@
       if (!b || !root.contains(b)) return;
       if (isMobile) {
         root.classList.remove("is-pressing");
-        b.classList.remove("nav-pressed"); void b.offsetWidth; b.classList.add("nav-pressed");
-        window.setTimeout(function () { b.classList.remove("nav-pressed"); }, 360);
+        // 连点时只保留最新图标的回弹，以免几枚图标同时停留在放大状态。
+        if (lastIcon && lastIcon._lgAnimation) lastIcon._lgAnimation.cancel();
+        lastIcon = b.querySelector(".mobile-nav-icon");
+        lgAnimate(lastIcon, [
+          {transform:"scale(.91)"}, {transform:"translateY(-2px) scale(1.15)",offset:.48},
+          {transform:"translateY(-1px) scale(1.08)"}
+        ], 275);
       }
       handleArchiveNavigation(b.getAttribute("data-nav-action"));
     });
@@ -5775,7 +6023,7 @@
   function searchSuggestValueRows(field, prefix, val) {
     // 语法取值提示：按字段给出候选（品牌/年份/类型/家族/来源/置信度）
     var out = [], seen = {};
-    function add(v, kind) { if (out.length >= 7) return; var t = prefix + SEARCH_KEY_LABELS[field] + ":" + v; if (seen[t]) return; seen[t] = 1; out.push({ text: t, kind: kind, icon: "⊕", mode: "submit" }); }
+    function add(v, kind) { if (out.length >= 7) return; var t = prefix + SEARCH_KEY_LABELS[field] + ":" + (/\s/.test(v) ? '"' + v + '"' : v); if (seen[t]) return; seen[t] = 1; out.push({ text: t, kind: kind, icon: "⊕", mode: "submit" }); }
     if (field === "brand") {
       C.brands.forEach(function (b) { var bl = String(b).toLowerCase(), py = pyBuild(b); if (!val || bl.indexOf(val) >= 0 || searchTermInPy(py, val)) add(b, "品牌"); });
     } else if (field === "year") {
@@ -5796,14 +6044,14 @@
     var raw = String(q || "").trim(), ql = raw.toLowerCase();
     var out = [], seen = {};
     function push(row) { if (out.length >= 7) return; var key = row.text; if (!key || seen[key]) return; seen[key] = 1; out.push(row); }
-    var toks = raw ? raw.split(/\s+/) : [];
+    var toks = searchTokens(raw);
     var last = toks.length ? toks[toks.length - 1] : "";
     var prefix = toks.length > 1 ? toks.slice(0, -1).join(" ") + " " : "";
     var cm = /^([^:：]+)[:：](.*)$/.exec(last);
     if (cm) {
       // 已输入 字段:值 → 给出该字段的候选值（品牌:华为 / 年份:2015 …）
       var fld = SEARCH_KEY_ALIASES[cm[1].trim().toLowerCase()] || "";
-      var val = cm[2].trim().toLowerCase();
+      var val = cm[2].trim().replace(/^["'“]|["'”]$/g, "").toLowerCase();
       if (fld) {
         searchSuggestValueRows(fld, prefix, val).forEach(push);
         if (out.length) return out;
@@ -5918,10 +6166,12 @@
   }
   function closeSearchSuggestions() { var box = $("search-suggestions"), input = $("q"); if (box) box.hidden = true; if (input) { input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); } SEARCH_SUGGEST.rows = []; SEARCH_SUGGEST.active = -1; SEARCH_SUGGEST.q = ""; }
   function initEvents() {
-    window.addEventListener("resize", debounce(function(){ var active = S.favoriteOnly ? "favorites" : (S.playlistOnly ? "playlist" : (S.analysis || "all")); syncArchiveNavigation(active, { instant: true }); }, 60));
+    window.addEventListener("resize", debounce(function () {
+      var active = S.favoriteOnly ? "favorites" : (S.playlistOnly ? "playlist" : (S.analysis || "all"));
+      if (active !== NAV_ACTIVE_ACTION) syncArchiveNavigation(active, { instant: true });
+    }, 60));
     bindArchiveNavigation(document.querySelector(".archive-nav"));
     bindArchiveNavigation(document.querySelector(".mobile-bottom-nav"));
-    bindNavLightSource(document.querySelector(".mobile-bottom-nav"));
     Array.prototype.forEach.call(document.querySelectorAll(".nav-icon, .mobile-nav-icon"), function (el) { el.setAttribute("aria-hidden", "true"); });
     syncArchiveNavigation(S.favoriteOnly ? "favorites" : (S.playlistOnly ? "playlist" : (S.analysis || "all")));
     $("q").addEventListener("input", debounce(function (e) {
@@ -6230,7 +6480,7 @@
     });
 
     $("sort").addEventListener("change", function (e) { S.sort = e.target.value; S.page = 1; var ex=exitPanelView(); render(); if (ex) window.scrollTo({top:0,behavior:"smooth"}); });
-    $("page-size").addEventListener("change", function (e) { S.pageSize = parseInt(e.target.value, 10); S.page = 1; var ex=exitPanelView(); render(); if (ex) window.scrollTo({top:0,behavior:"smooth"}); });
+    $("page-size").addEventListener("change", function (e) { S.pageSize = validPageSize(e.target.value); S.page = 1; var ex=exitPanelView(); render(); if (ex) window.scrollTo({top:0,behavior:"smooth"}); });
 
     $("cards").addEventListener("click", function (e) {
       var card = e.target.closest(".card");
@@ -6291,11 +6541,11 @@
   }
 
   function exportMarkdown(){
-    var rows = S.analysis === "files" ? ((S.filePkg && FILE_BY_PKG[S.filePkg]) || []) : (S.analysis === "overlap" ? OVERLAPS : filtered());
-    var md = "# 系统铃声合集导出\\n\\n生成时间：" + new Date().toLocaleString("zh-CN") + "\\n\\n";
-    if (S.analysis === "files") md += "| 包 | 子包 | 目录 | 文件名 | 格式 | 字节 |\\n|---|---|---|---|---|---|\\n" + rows.map(function(r){return "|"+[r.p,r.sp||"",r.d,r.n,r.e||"",r.s].join("|")+"|";}).join("\\n");
-    else if (S.analysis === "overlap") md += "| 包 A | 包 B | 共享 | Jaccard | 类型 |\\n|---|---|---:|---:|---|\\n" + rows.map(function(r){return "|"+[r.an||r.a,r.bn||r.b,r.shared,(r.jaccard*100).toFixed(1)+"%",r.kind].join("|")+"|";}).join("\\n");
-    else md += "| 编号 | 名称 | 品牌 | 年份 | 来源 | 置信度 | 音频 |\\n|---|---|---|---|---|---|---:|\\n" + rows.map(function(r){return "|"+[r.id,r.name,r.brand,yearText(r),r.src||"",r.c||"",r.audio].join("|")+"|";}).join("\\n");
+    var rows = S.analysis === "files" ? getFilteredFiles() : (S.analysis === "overlap" ? OVERLAPS : filtered());
+    var md = "# 系统铃声合集导出\n\n生成时间：" + new Date().toLocaleString("zh-CN") + "\n\n";
+    if (S.analysis === "files") md += "| 包 | 子包 | 目录 | 文件名 | 格式 | 字节 |\n|---|---|---|---|---|---|\n" + rows.map(function(r){return "|"+[r.p,r.sp||"",r.d,r.n,r.e||"",r.s].join("|")+"|";}).join("\n");
+    else if (S.analysis === "overlap") md += "| 包 A | 包 B | 共享 | Jaccard | 类型 |\n|---|---|---:|---:|---|\n" + rows.map(function(r){return "|"+[r.an||r.a,r.bn||r.b,r.shared,(r.jaccard*100).toFixed(1)+"%",r.kind].join("|")+"|";}).join("\n");
+    else md += "| 编号 | 名称 | 品牌 | 年份 | 来源 | 置信度 | 音频 |\n|---|---|---|---|---|---|---:|\n" + rows.map(function(r){return "|"+[r.id,r.name,r.brand,yearText(r),r.src||"",r.c||"",r.audio].join("|")+"|";}).join("\n");
     var a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([md],{type:"text/markdown;charset=utf-8"})); a.download="catalog_export.md"; a.click();
   }
   function saveFilter(){
@@ -6305,14 +6555,17 @@
     saved.push({name:name,hash:location.hash,at:new Date().toISOString()}); localStorage.catalogFilters=JSON.stringify(saved); alert("已保存筛选："+name);
   }
   function exportCurrent(){
-    var rows = S.analysis === "files" ? FILES : (S.analysis === "overlap" ? OVERLAPS : filtered());
+    var rows = S.analysis === "files" ? getFilteredFiles() : (S.analysis === "overlap" ? OVERLAPS : filtered());
     var headers = S.analysis === "files" ? ["package","subpackage","directory","name","extension","bytes"] : (S.analysis === "overlap" ? ["package_a","package_b","shared","unique","jaccard","containment","kind"] : ["id","name","brand","year","source","confidence","audio"]);
     var vals = rows.map(function(r){ if(S.analysis === "files") return [r.p,r.sp||"",r.d,r.n,r.e,r.s]; if(S.analysis === "overlap") return [r.a,r.b,r.shared,r.unique,r.jaccard,r.containment,r.kind]; return [r.id,r.name,r.brand,yearText(r),r.src||"",r.c||"",r.audio]; });
-    var csv = [headers].concat(vals).map(function(row){return row.map(function(v){return '"'+String(v===undefined?"":v).replace(/"/g,'""')+'"';}).join(',');}).join('\r\n');
+    var csv = csvRows([headers].concat(vals));
     var blob = new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}), a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=(S.analysis||"catalog")+"_export.csv"; a.click(); setTimeout(function(){URL.revokeObjectURL(a.href);},500);
   }
 
   /* ---------- URL hash 状态（可收藏/分享筛选条件） ---------- */
+  function validPageSize(value) {
+    return ["24", "48", "96", "200"].indexOf(String(value)) >= 0 ? Number(value) : 48;
+  }
   function readHash() {
     var h = (location.hash || "").replace(/^#/, "");
     if (!h) return;
@@ -6320,11 +6573,17 @@
     function g(k) { return ps.get(k); }
     if (g("q")) { S.q = g("q"); $("q").value = S.q; }
     if (g("view")) S.view = g("view");
-    if (g("brand")) S.brand = g("brand");
+    if (g("brand")) S.brand = S.pendingBrand = g("brand");
+    if (g("kind")) S.kind = g("kind");
+    if (g("alpha")) S.alpha = g("alpha");
+    (g("qm") || "").split(",").forEach(function (v) {
+      if (v === "none" || QM_ORDER.indexOf(v) >= 0) S.qmFilter.add(v);
+    });
     if (g("fam")) S.family = g("fam");
     if (g("sort")) { S.sort = g("sort"); $("sort").value = S.sort; }
     if (g("page")) { var n = parseInt(g("page"), 10); if (!isNaN(n) && n > 0) S.page = n; }
-    if (g("size")) { var sz = parseInt(g("size"), 10); if (!isNaN(sz)) S.pageSize = sz; }
+    S.pageSize = validPageSize(g("size"));
+    $("page-size").value = String(S.pageSize);
     if (g("yf")) { S.yFrom = parseInt(g("yf"), 10); $("y-from").value = S.yFrom; }
     if (g("yt")) { S.yTo = parseInt(g("yt"), 10); $("y-to").value = S.yTo; }
     (g("src") || "").split(",").filter(Boolean).forEach(function (x) { S.src.add(x); });
@@ -6339,6 +6598,9 @@
     if (S.view !== "all") ps.set("view", S.view);
     if (S.brand) ps.set("brand", S.brand);
     if (S.family) ps.set("fam", S.family);
+    if (S.kind) ps.set("kind", S.kind);
+    if (S.alpha) ps.set("alpha", S.alpha);
+    if (S.qmFilter.size) ps.set("qm", Array.from(S.qmFilter).join(","));
     if (S.sort !== "name-asc") ps.set("sort", S.sort);
     if (S.page > 1) ps.set("page", String(S.page));
     if (S.pageSize !== 48) ps.set("size", String(S.pageSize));
@@ -6386,6 +6648,7 @@
   function hideAppUpdate() { var box = $("app-update"); if (box) box.hidden = true; }
   function checkAppUpdate(force) {
     if (SERVICE_OFFLINE) return;
+    if (!LOCAL_ADMIN) return;
     fetch(LOCAL_SERVICE_ORIGIN + "/__update" + (force ? "?force=1" : ""), { cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (info) { APP_UPDATE_INFO = info; showAppUpdate(info); })
