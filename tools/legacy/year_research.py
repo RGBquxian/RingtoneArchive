@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-r"""年份补强研究：在旧工作区年份表基础上，对 111 个无年份提示的包逐个做人工核查补录。
+r"""年份补强研究：在本地年份表基础上，对无年份提示的包逐个做人工核查补录。
 
-输入（只读）：C:/Users/Lenovo/WorkBuddy/2026-12-21-16-35-19/index/index.json、year_hints.json
+输入（只读）：所选目录中的 index.json 与可选年份表。
 输出：index/year_research.json  （逐包结论：year / range / leave_empty + 证据 + 置信 + 来源）
       index/year_research.md    （同样的内容，可直接阅读）
 
@@ -13,9 +13,10 @@ r"""年份补强研究：在旧工作区年份表基础上，对 111 个无年�
 """
 import os, json, datetime
 
-OLD = r"C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19"
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT = os.path.join(HERE, "index")
+if __package__:
+    from ._config import paths, year_inputs
+else:
+    from _config import paths, year_inputs
 
 # 每条：id -> 结论
 #   y=年份 / r=[起,止] / leave="" 留空；c=high/mid/low；ev=依据；src=来源
@@ -362,26 +363,21 @@ R = {
 }
 
 
-def main():
-    idx = json.load(open(os.path.join(OLD, "index", "index.json"), encoding="utf-8"))
-    hints = json.load(open(os.path.join(OLD, "index", "year_hints.json"), encoding="utf-8"))
+def main(argv=None):
+    OUT = paths.parse_paths("核对所选索引的年份研究记录", argv).index_dir
+    idx, hints, plan, base = year_inputs(OUT, R)
     hp = hints["packages"]
     pkgs = {p["id"]: p for p in idx["packages"]}
     no = [p for p in idx["packages"] if p["id"] not in hp]
     no_ids = [p["id"] for p in no]
 
-    # 校验：R 的 key 必须都是无提示包
-    bad = [k for k in R if k not in pkgs]
-    not_no = [k for k in R if k in pkgs and k not in no_ids]
-    miss = [k for k in no_ids if k not in R]
-    assert not bad, ("unknown ids", bad)
-    assert not not_no, ("already has hint", not_no)
+    miss = [k for k in no_ids if k not in plan]
 
     recs = []
     cnt = {"year": 0, "range": 0, "leave": 0}
     for pid in no_ids:
         p = pkgs[pid]
-        r = R.get(pid, {"leave": "", "c": "low", "grp": "unreviewed",
+        r = plan.get(pid, {"leave": "", "c": "low", "grp": "unreviewed",
                         "ev": "研究清单未覆盖，留空", "src": ""})
         if r.get("y"):
             cnt["year"] += 1
@@ -402,7 +398,7 @@ def main():
 
     out = {
         "generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
-        "base": OLD + r"\index",
+        "base": base,
         "no_hint_packages": len(no_ids),
         "counts": cnt,
         "records": recs,
@@ -412,7 +408,7 @@ def main():
         json.dump(out, f, ensure_ascii=False, indent=1)
 
     # 可读版
-    L = ["# 年份补强研究（111 个无年份提示包）", "",
+    L = [f"# 年份补强研究（{len(no_ids)} 个无年份提示包）", "",
          f"生成时间：{out['generated_at']}　|　基数：{len(no_ids)} 包　|　"
          f"补出单年 {cnt['year']}　补出区间 {cnt['range']}　留空 {cnt['leave']}", "",
          "| id | 包名 | 结论 | 置信 | 依据 |", "|---|---|---|---|---|"]
