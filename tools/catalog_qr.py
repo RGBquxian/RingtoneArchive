@@ -405,37 +405,26 @@ def to_png_bytes(matrix, module=8, quiet=4, dark=(15, 23, 42), light=(255, 255, 
 
 
 def default_text():
-    import os
-    import socket
-    port = 8765
-    # 第 28 项：默认端口 8765 被占用时服务会改用空闲端口，实际端口记在状态文件 catalog_service.json
-    try:
-        _tools = os.path.dirname(os.path.abspath(__file__))
-        if _tools not in sys.path:
-            sys.path.append(_tools)
-        import catalog_service as _svc
-        port = _svc.current_port()
-    except Exception:
-        pass
-    ip = "127.0.0.1"
-    try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.settimeout(0.2)
-        sock.connect(("10.255.255.255", 1))
-        ip = sock.getsockname()[0]
-        sock.close()
-    except OSError:
-        pass
-    return "http://%s:%d/index/catalog.html" % (ip, port)
+    if __package__:
+        from . import catalog_service
+    else:
+        import catalog_service
+    return catalog_service.lan_url()
 
 
 def main():
+    if __package__:
+        from . import catalog_paths as paths
+    else:
+        import catalog_paths as paths
     parser = argparse.ArgumentParser(description="生成局域网手机访问地址的二维码（纯标准库）")
     parser.add_argument("--text", default="", help="二维码内容；缺省用当前局域网访问地址")
     parser.add_argument("--svg", default="", help="把 SVG 保存到该路径")
     parser.add_argument("--png", default="", help="把 PNG 保存到该路径（需要 Pillow，仅命令行可选）")
-    ns = parser.parse_args()
+    ns = paths.add_arguments(parser).parse_args()
     text = ns.text or default_text()
+    if not text:
+        parser.error("请先开启局域网模式，或传入 --text")
     if len(text.encode("utf-8")) > 120:
         parser.error("文本过长（Byte 模式上限 120 字节）")
     matrix = encode(text)
