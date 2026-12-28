@@ -3,7 +3,7 @@
 
 产物（第 28 项起由 onefile 改为 onedir）：
   dist/RingtoneArchive/RingtoneArchive.exe   主程序（--windowed）
-  dist/RingtoneArchive/_internal/           运行库、站点 index/、webview2/、图标、ffmpeg 等（sys._MEIPASS 指向这里）
+  dist/RingtoneArchive/_internal/           运行库、站点 index/、webview2/、图标等（sys._MEIPASS 指向这里）
 构建中间文件在 build/exe_work 与 build/exe_spec，不污染 index/ 与 .workbuddy/。
 当成 onefile 时每次启动都要把整包（旧版含 ffmpeg 时 ~176 MB，现约 81 MB）解压到 %TEMP%\\_MEI*（冷启动约 7 秒），改 onedir 后直接加载，冷启动 1–3 秒；
 状态/日志/配置/WebView2 用户数据改放 %LOCALAPPDATA%\\RingtoneArchive\\（见 tools/catalog_paths.py），程序目录可只读。
@@ -13,8 +13,8 @@
   python tools/build_exe.py --check    # 只检查依赖与输入是否齐全，不打包
 
 打包内容（全部只读放进 _internal/，即 sys._MEIPASS）：
-  index/                  目录页、catalog_data.js、catalog.html、files/*.js（1110 个分片）、图标、manifest、service-worker.js 等
-  index/embed_index.json  旧工作区 index.json 的只读拷贝（1.7 MB；试听时按包 id 取 zip 路径，EXE 不再依赖旧工作区）
+  index/                  目录页、catalog_data.js、catalog.html、files/*.js、图标、manifest、service-worker.js 等
+  index/embed_index.json  所选索引的运行时副本，供试听按包 id 取 zip 路径
   tools/exe_entry.py      入口：默认 → 托盘 + WebView2 应用窗口（回退浏览器）；内部参数 --serve / --tray / --qr 供子进程拉起；直接子命令转交 catalog_service
   tools/app_window.py     第 27 项：Win32 窗口 + WebView2 控件（纯 ctypes）加载目录页；托盘进程内按需创建
   tools/catalog_paths.py  第 28 项：站点根目录 / 数据目录（%LOCALAPPDATA%\\RingtoneArchive\\）的统一来源
@@ -37,12 +37,18 @@ import shutil
 import subprocess
 import sys
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+import json
+import tempfile
+
+if __package__:
+    from . import catalog_paths as paths, release_guard as guard
+else:
+    import catalog_paths as paths
+    import release_guard as guard
+
+HERE = paths.SITE_ROOT
 TOOLS = os.path.join(HERE, "tools")
-INDEX = os.path.join(HERE, "index")
-OLD_INDEX = r"C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19\index\index.json"
 ENTRY = os.path.join(TOOLS, "exe_entry.py")
-ICON_PNG = os.path.join(INDEX, "icon-512.png")
 BUILD = os.path.join(HERE, "build")
 WORK = os.path.join(BUILD, "exe_work")
 SPEC = os.path.join(BUILD, "exe_spec")
@@ -53,20 +59,27 @@ APP_DIR = os.path.join(DIST, NAME)                 # onedir 产物目录：dist/
 OLD_ONEFILE = os.path.join(DIST, NAME + ".exe")    # 旧的单文件产物（第 28 项起不再生成，打包成功后清理）
 
 
-def check_inputs(need_pyinstaller=True):
+# 所有按需加载的本地模块都在此登记。构建、缺件检查和发布前新旧检查共用。
+HIDDEN_IMPORTS = (
+    "app_window", "serve_catalog", "catalog_access", "catalog_audio", "catalog_diag",
+    "catalog_ffmpeg", "catalog_library", "catalog_paths", "catalog_process", "catalog_qr",
+    "catalog_service", "catalog_synth", "catalog_tray", "catalog_update",
+)
+RUNTIME_SOURCES = (os.path.basename(ENTRY),) + tuple(module + ".py" for module in HIDDEN_IMPORTS)
+
+
+def check_inputs(need_pyinstaller=True, directory=None):
+    INDEX = paths.index_dir(directory)
     missing = []
-    for p in (ENTRY, os.path.join(TOOLS, "catalog_service.py"), os.path.join(TOOLS, "serve_catalog.py"),
-              os.path.join(TOOLS, "catalog_tray.py"), os.path.join(TOOLS, "catalog_qr.py"),
-              os.path.join(TOOLS, "catalog_library.py"), os.path.join(TOOLS, "catalog_diag.py"),
-              os.path.join(TOOLS, "catalog_synth.py"), os.path.join(TOOLS, "app_window.py"),
-              os.path.join(TOOLS, "catalog_ffmpeg.py"),
-              os.path.join(TOOLS, "catalog_paths.py"),
+    for p in (*(os.path.join(TOOLS, name) for name in RUNTIME_SOURCES),
               os.path.join(TOOLS, "webview2", "WebView2Loader.dll"), os.path.join(INDEX, "catalog.html"),
               os.path.join(INDEX, "catalog_data.js"), os.path.join(INDEX, "files")):
         if not os.path.exists(p):
             missing.append(p)
-    if not os.path.isfile(OLD_INDEX):
-        missing.append(OLD_INDEX + "（旧工作区 index.json，试听按包 id 取 zip 用）")
+    raw = os.path.join(INDEX, "index.json")
+    if not os.path.isfile(raw):
+        missing.append(raw + "（请先生成原始索引或指定 --index-dir）")
+    guard.append_errors(missing, guard.check_source, INDEX)
     if need_pyinstaller:
         try:
             import PyInstaller  # noqa: F401
@@ -75,8 +88,9 @@ def check_inputs(need_pyinstaller=True):
     return missing
 
 
-def make_ico():
+def make_ico(directory=None):
     """用 Pillow 把 icon-512.png 转成多尺寸 .ico；Pillow 不可用或失败返回 None（打包照常进行，只是没有图标）。"""
+    ICON_PNG = os.path.join(paths.index_dir(directory), "icon-512.png")
     if not os.path.isfile(ICON_PNG):
         return None
     try:
@@ -102,51 +116,62 @@ def _add_data(src, dest):
     return "--add-data=" + src + os.pathsep + dest
 
 
-def prepare_embed():
-    """把旧工作区 index.json 复制为 index/embed_index.json —— 注意：这是 index/ 下唯一由本脚本临时写入的文件，
-    打包完立即删除（不留在 index/ 产物里；serve_catalog 源码运行仍读旧工作区路径，EXE 运行时读 _MEIPASS 里的拷贝）。"""
-    dst = os.path.join(INDEX, "embed_index.json")
-    shutil.copyfile(OLD_INDEX, dst)
-    return dst
+def stage_site(directory, destination, source_root=None):
+    """只暂存站点资源和运行时索引。原始清单、导入日志、备份均不进入安装包。"""
+    # 旧目录可独立抽取白名单站点。正式构建的 check_inputs 对遗留导入报告严格报错。
+    guard.check_source(directory, skip_legacy=True)
+    os.makedirs(destination, exist_ok=True)
+    assets = list(paths.SITE_FILES)
+    for folder in paths.SITE_SUBDIRS:
+        source = os.path.join(directory, folder)
+        if os.path.isdir(source):
+            assets.extend(folder + "/" + name for name in sorted(os.listdir(source)))
+    for relative in assets:
+        source = paths.public_asset(directory, relative)
+        if source:
+            target = os.path.join(destination, relative)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copyfile(source, target)
+    embed = os.path.join(destination, "embed_index.json")
+    override = source_root or os.environ.get("RINGTONE_SOURCE_ROOT")
+    if override:
+        index = paths.load_index(directory)
+        index.setdefault("meta", {})["source_root"] = paths.absolute(override)
+        with open(embed, "w", encoding="utf-8") as fh:
+            json.dump(index, fh, ensure_ascii=False)
+    else:
+        shutil.copyfile(os.path.join(directory, "index.json"), embed)
+    guard.check_site(destination)
 
 
-def build():
-    missing = check_inputs(need_pyinstaller=True)
+def build(directory=None, source_root=None):
+    directory = paths.index_dir(directory)
+    missing = check_inputs(need_pyinstaller=True, directory=directory)
     if missing:
-        print("缺少打包依赖/输入：")
+        print("打包检查未通过：")
         for m in missing:
             print("  -", m)
-        print("请先执行：python -m pip install pyinstaller")
+        if any("PyInstaller" in x for x in missing):
+            print("请先执行：python -m pip install pyinstaller")
         return 1
     for d in (WORK, SPEC):
         shutil.rmtree(d, ignore_errors=True)
     os.makedirs(WORK, exist_ok=True)
     os.makedirs(SPEC, exist_ok=True)
     os.makedirs(DIST, exist_ok=True)
-    embed = prepare_embed()
-    ico = make_ico()
+    ico = make_ico(directory)
     # 第 28 项：--onefile → --onedir。PyInstaller 6 的 onedir 产物是 dist/RingtoneArchive/（exe + _internal/），
     # 运行时 sys._MEIPASS 指向 _internal（本脚本的 _add_data 都放进 _internal/）。
     shutil.rmtree(APP_DIR, ignore_errors=True)
-    try:
+    with tempfile.TemporaryDirectory(prefix="site-", dir=BUILD) as staged:
+        stage_site(directory, staged, source_root)
         cmd = [
             sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
             "--name", NAME,
             "--distpath", DIST, "--workpath", WORK, "--specpath", SPEC,
             "--paths", TOOLS,
-            # 整个 index/ 目录（含 prepare_embed 刚放进去的 embed_index.json）以 "index" 为 DEST 打进 _internal/index/
-            _add_data(INDEX, "index"),
-            # 可选/懒加载依赖：catalog_* 由入口函数内延迟 import，这里显式声明避免被裁剪
-            "--hidden-import", "catalog_qr",
-            "--hidden-import", "catalog_synth",
-            "--hidden-import", "catalog_service",
-            "--hidden-import", "catalog_tray",
-            "--hidden-import", "serve_catalog",
-            "--hidden-import", "catalog_library",
-            "--hidden-import", "catalog_diag",
-            "--hidden-import", "catalog_paths",
-            "--hidden-import", "app_window",
-            "--hidden-import", "catalog_ffmpeg",
+            _add_data(staged, "index"),
+            *(arg for module in HIDDEN_IMPORTS for arg in ("--hidden-import", module)),
             "--exclude-module", "tkinter",
             "--exclude-module", "unittest",
             "--exclude-module", "xmlrpc",
@@ -170,14 +195,14 @@ def build():
         if r.returncode != 0:
             print("PyInstaller 失败，退出码 %s" % r.returncode)
             return r.returncode
-    finally:
-        try:
-            os.remove(embed)
-        except OSError:
-            pass
     exe = os.path.join(APP_DIR, NAME + ".exe")
     if not os.path.isfile(exe):
         print("未找到产物：%s" % exe)
+        return 1
+    try:
+        guard.app_files(APP_DIR)
+    except (ValueError, OSError) as exc:
+        print("构建产物检查失败，禁止发布：", exc)
         return 1
     total = 0
     for root, _dirs, files in os.walk(APP_DIR):
@@ -202,20 +227,20 @@ def build():
     return 0
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="打包 RingtoneArchive（PyInstaller onedir 目录版）")
     parser.add_argument("--check", action="store_true", help="只检查依赖与输入，不打包")
-    ns = parser.parse_args()
+    ns = paths.add_arguments(parser).parse_args(argv)
     if ns.check:
-        missing = check_inputs(need_pyinstaller=True)
+        missing = check_inputs(need_pyinstaller=True, directory=ns.index_dir)
         if missing:
-            print("缺少：")
+            print("构建检查未通过：")
             for m in missing:
                 print("  -", m)
             return 1
-        print("依赖与输入齐全：PyInstaller / index / catalog_*.py / 旧工作区 index.json 均可读。")
+        print("依赖与输入齐全：PyInstaller / index / catalog_*.py / 所选目录的 index.json 均可读。")
         return 0
-    return build()
+    return build(ns.index_dir, ns.source_root)
 
 
 if __name__ == "__main__":
