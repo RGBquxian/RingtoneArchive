@@ -1,28 +1,33 @@
 # -*- coding: utf-8 -*-
-r"""目录页/浏览页生成器：把旧工作区索引 + 本工作区年份补强结果，打包成离线可用的单页目录。
+r"""目录页/浏览页生成器：把包索引、文件清单与可选的年份补强结果，打包成离线可用的单页目录。
 
 输入（只读）：
-  C:/Users/Lenovo/WorkBuddy/2026-12-21-16-35-19/index/index.json
-  C:/Users/Lenovo/WorkBuddy/2026-12-21-16-35-19/index/files.jsonl
-  <本工作区>/index/year_hints_v2.json
-  <本工作区>/index/year_research.json
-  <本工作区>/index/year_report.json
-  <本工作区>/index/split_supplement.json   （补充拆包 v2，可选）
-  <本工作区>/index/charts.json             （第 39 项热门铃声榜，tools/build_charts.py 生成，可选）
-  <本工作区>/index/covers_map.json         （第 40 项封面映射，tools/build_covers.py 生成，可选）
+  <索引目录>/index.json
+  <索引目录>/files.jsonl
+  <索引目录>/year_hints_v2.json
+  <索引目录>/year_research.json
+  <索引目录>/year_report.json
+  <索引目录>/split_supplement.json   （补充拆包 v2，可选）
+  <索引目录>/charts.json             （第 39 项热门铃声榜，tools/build_charts.py 生成，可选）
+  <索引目录>/covers_map.json         （第 40 项封面映射，tools/build_covers.py 生成，可选）
 输出：
   index/catalog_data.js      前端数据（window.CATALOG）
   index/catalog.html         目录页/浏览页（纯静态，file:// 直接打开）
 
-原则：只读原目录与旧工作区，不改动增量索引；所有数据由本脚本从索引重算，可重复运行。
+原则：只读原始索引与素材库，不改动增量索引；所有数据由本脚本从索引重算，可重复运行。
 """
 import collections
 import json
 import os
+import shutil
+import posixpath
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OLD = r"C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19\index"
-OUT = os.path.join(HERE, "index")
+if __package__:
+    from . import catalog_paths as paths
+else:
+    import catalog_paths as paths
+
+HERE = paths.SITE_ROOT
 
 SRC_LABEL = {
     "explicit": "显式年份",
@@ -50,29 +55,77 @@ KIND_LABEL = {
 }
 
 
-def load_json(name):
-    with open(os.path.join(OUT, name), encoding="utf-8") as f:
-        return json.load(f)
+def load_optional(directory, name):
+    path = os.path.join(directory, name)
+    return paths.read_json(path) if os.path.isfile(path) else {}
 
 
-def main():
-    idx = json.load(open(os.path.join(OLD, "index.json"), encoding="utf-8"))
-    # 文件级音频索引：只读取旧工作区 files.jsonl，不改动原始目录
-    files_by_pkg = collections.defaultdict(list)
-    files_path = os.path.join(OLD, "files.jsonl")
-    if os.path.exists(files_path):
-        with open(files_path, encoding="utf-8") as fh:
-            for line in fh:
-                if line.strip():
-                    row = json.loads(line)
-                    files_by_pkg[row.get("p")].append({"p": row.get("p"), "sp": row.get("sp"), "k": row.get("k"),
-                                  "d": row.get("d", ""), "n": row.get("n", ""),
-                                  "e": row.get("e", ""), "s": row.get("s", 0)})
-    file_dir = os.path.join(OUT, "files")
-    os.makedirs(file_dir, exist_ok=True)
+def explicit_year(record):
+    if record.get("year") or record.get("year_range"):
+        return {"y": record.get("year"), "r": record.get("year_range"), "src": "explicit", "c": "high"}
+    return {}
+
+
+def _dir_key(directory):
+    """ZIP 内目录按路径段匹配，保留文件名大小写。"""
+    return posixpath.normpath((directory or "").replace("\\", "/")).strip("/")
+
+
+def assign_subpackages(files_by_pkg, subs, supplement):
+    """补齐文件归属，并在写任何分片前校验所有子包的计数。"""
+    expected = {(s["pkg"], s["id"]): s["audio"] for s in subs}
+    if len(expected) != len(subs):
+        raise ValueError("子包 ID 重复")
+    by_dir = {}
+    for s in supplement:
+        key = (s["package"], _dir_key(s["dir"]))
+        if key[1] in ("", ".", "(root)") or key in by_dir:
+            raise ValueError("补充拆包目录无效或重复: %r" % (key,))
+        by_dir[key] = s["id"]
+
+    actual = collections.Counter()
+    parents = {pid for pid, _ in by_dir}
     for pid, rows in files_by_pkg.items():
-        with open(os.path.join(file_dir, pid + ".js"), "w", encoding="utf-8") as fh:
-            fh.write("window.CATALOG_FILES=window.CATALOG_FILES||{};window.CATALOG_FILES[" + json.dumps(pid) + "]=" + json.dumps(rows, ensure_ascii=False, separators=(",", ":")) + ";")
+        for row in rows:
+            if pid in parents:
+                directory = _dir_key(row["d"])
+                # 匹配当前目录或最近的上级目录，避免 Theme1 误匹配 Theme10。
+                while directory:
+                    sid = by_dir.get((pid, directory))
+                    if sid:
+                        if row["sp"] and row["sp"] != sid:
+                            raise ValueError("文件归属冲突: %s/%s/%s" % (pid, row["d"], row["n"]))
+                        row["sp"] = sid
+                        break
+                    directory = posixpath.dirname(directory)
+            if row["sp"]:
+                key = (pid, row["sp"])
+                if key not in expected:
+                    raise ValueError("文件引用无效子包: %r" % (key,))
+                actual[key] += 1
+
+    for key, count in expected.items():
+        if actual[key] != count:
+            raise ValueError("子包 %s 声明 %d 条，实际归属 %d 条" % (key[1], count, actual[key]))
+
+
+def main(argv=None):
+    args = paths.parse_paths("用包级索引与文件清单生成离线目录页和 JS 分片", argv, staging=True)
+    OUT = args.index_dir
+    idx = paths.load_index(OUT)
+    source_root = paths.source_root(args.source_root, directory=OUT, meta=idx.get("meta", {}))
+    files_by_pkg = collections.defaultdict(list)
+    packages = {p["id"] for p in idx["packages"]}
+    with open(os.path.join(OUT, "files.jsonl"), encoding="utf-8") as fh:
+        for line in fh:
+            if line.strip():
+                row = json.loads(line)
+                pid = row["p"]
+                if pid not in packages or not pid.isalnum():
+                    raise ValueError("文件引用无效包：" + str(pid))
+                files_by_pkg[pid].append({"p": pid, "sp": row.get("sp"), "k": row.get("k"),
+                                          "d": row.get("d", ""), "n": row.get("n", ""),
+                                          "e": row.get("e", ""), "s": row.get("s", 0)})
     # 重叠关系扁平化，便于专门分析视图使用
     overlap_pairs = []
     seen_pairs = set()
@@ -93,29 +146,23 @@ def main():
         if not os.path.exists(fp):
             raise SystemExit("缺少模板文件: " + fp)
 
-    hints = load_json("year_hints_v2.json")
+    hints = load_optional(OUT, "year_hints_v2.json")
     hp = hints.get("packages", {})
     hs = hints.get("subpackages", {})
-    research = load_json("year_research.json")
-    report = load_json("year_report.json")
+    research = load_optional(OUT, "year_research.json")
+    report = load_optional(OUT, "year_report.json")
 
     # 年份数据质量覆盖（人工修正）：命中后 src 记为 research、置信按覆盖表
     qo_path = os.path.join(HERE, "tools", "year_quality_overrides.json")
-    qo = json.load(open(qo_path, encoding="utf-8")) if os.path.exists(qo_path) else {}
-
-    def _apply_ov(ent):
-        """把覆盖表的修正写进 hint 条目（保持 src 与置信一致）。"""
-        if not ent:
-            return ent
-        o = qo.get(ent.get("_id")) if ent.get("_id") else None
-        return ent
+    # 独立生成的新库没有作者的年份表，不能仅凭同名编号套用历史校订。
+    qo = paths.read_json(qo_path) if hints and os.path.isfile(qo_path) else {}
 
     # 简化包记录：只保留浏览页需要的字段
     audit = {r["id"]: r for r in research.get("records", [])}
     pkgs = []
     for p in idx["packages"]:
         pid = p["id"]
-        h = hp.get(pid)
+        h = hp.get(pid) if hints else explicit_year(p)
         r = audit.get(pid, {})
         # 年份提示：优先用 v2（覆盖补强后），没有则 null
         y = h.get("y") if h else None
@@ -162,8 +209,8 @@ def main():
 
     # 子包索引：按父包分组
     subs = []
-    for s in idx["subpackages"]:
-        h = hs.get(s["id"])
+    for s in idx.get("subpackages", []):
+        h = hs.get(s["id"]) if hints else explicit_year(s)
         subs.append({
             "id": s["id"],
             "pkg": s["package"],
@@ -179,11 +226,11 @@ def main():
             "os_version": s.get("os_version"),
             "formats": s.get("formats", {}),
         })
-    # 补充拆包 v2：把 170 个未拆整包里拆出的新子包合并进列表，并更新父包的 split 标记
+    # 补充拆包 v2：先合并子包，再补齐文件归属并生成分片。
     supp = None
     sp_path = os.path.join(OUT, "split_supplement.json")
     if os.path.exists(sp_path):
-        supp = json.load(open(sp_path, encoding="utf-8"))
+        supp = paths.read_json(sp_path)
         pkg_by_id = {p["id"]: p for p in pkgs}
         for pid, u in supp.get("packages", {}).items():
             p = pkg_by_id.get(pid)
@@ -225,6 +272,13 @@ def main():
     for s in subs:
         sub_by_pkg[s["pkg"]].append(s)
 
+    assign_subpackages(files_by_pkg, subs, (supp or {}).get("subpackages", []))
+    file_dir = os.path.join(OUT, "files")
+    os.makedirs(file_dir, exist_ok=True)
+    for pid, rows in files_by_pkg.items():
+        with open(os.path.join(file_dir, pid + ".js"), "w", encoding="utf-8") as fh:
+            fh.write("window.CATALOG_FILES=window.CATALOG_FILES||{};window.CATALOG_FILES[" + json.dumps(pid) + "]=" + json.dumps(rows, ensure_ascii=False, separators=(",", ":")) + ";")
+
     # 全局统计
     total_audio = sum(p["audio"] for p in pkgs)
     total_size = sum(p["size_bytes"] for p in pkgs)
@@ -245,12 +299,17 @@ def main():
     # 第 4 项（清单）：近重复成员独有音频迁移清单（只读 zip 中央目录 CRC32+size，与旧索引器同口径）
     dup_migration = {"generated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"), "readonly": True, "summary": {"groups": 0, "members": 0, "unique_only": 0, "unique_only_bytes": 0, "members_with_unique": 0, "conflicts": 0, "missing": 0}, "groups": []}
     try:
-        import catalog_fp
-        _dm = catalog_fp.build_plan(idx, idx.get("meta", {}).get("source_root") or r"D:\\铃声音效合集")
+        if __package__:
+            from . import catalog_fp
+        else:
+            import catalog_fp
+        _dm = catalog_fp.build_plan(idx, source_root, staged=args.staged_package)
         dup_migration["groups"] = _dm["groups"]
         dup_migration["summary"] = _dm["summary"]
         dup_migration["readonly"] = True
     except Exception as _e:  # 原目录不可读时不影响目录页构建
+        if args.staged_package:
+            raise
         dup_migration["error"] = str(_e)
     covers = {}
     covers_path = os.path.join(OUT, "covers_map.json")
@@ -275,7 +334,7 @@ def main():
         "charts": charts,
         "meta": {
             "collection": idx["meta"].get("collection", "系统铃声合集"),
-            "source_root": idx["meta"].get("source_root", ""),
+            "source_root": source_root,
             "schema_version": idx["meta"].get("schema_version"),
         },
         "stats": {
@@ -328,9 +387,17 @@ def main():
 
     # 单页 HTML：内联 CSS/JS，数据通过 catalog_data.js 注入（file:// 可用）
     tpl_dir = os.path.join(HERE, "templates")
-    css = open(os.path.join(tpl_dir, "catalog.css"), encoding="utf-8").read()
-    js_page = open(os.path.join(tpl_dir, "catalog.js"), encoding="utf-8").read()
-    html_tpl = open(os.path.join(tpl_dir, "catalog_template.html"), encoding="utf-8").read()
+    # 新目录没有预生成资源。只补缺项，保留用户替换的图标和离线缓存策略。
+    for name in paths.STATIC_FILES:
+        target = os.path.join(OUT, name)
+        if not os.path.exists(target):
+            shutil.copyfile(os.path.join(tpl_dir, "pwa", name), target)
+    with open(os.path.join(tpl_dir, "catalog.css"), encoding="utf-8") as fh:
+        css = fh.read()
+    with open(os.path.join(tpl_dir, "catalog.js"), encoding="utf-8") as fh:
+        js_page = fh.read()
+    with open(os.path.join(tpl_dir, "catalog_template.html"), encoding="utf-8") as fh:
+        html_tpl = fh.read()
     html = (html_tpl
             .replace("/*__CSS__*/", css)
             .replace("/*__JS__*/", js_page)
