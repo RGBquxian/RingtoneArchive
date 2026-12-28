@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """近重复包「成员独有音频」只读清单与迁移包生成器（清单第 4 项 / 承接第 19 项）。
 
-口径与旧索引器 build_index.py 完全一致：
-  - 音频扩展名 = 旧索引器 AUDIO_EXT；忽略 __MACOSX / .DS_Store / Thumbs.db / Desktop.ini；
+口径与项目索引器 build_index.py 完全一致：
+  - 音频扩展名 = 项目索引器 AUDIO_EXT；忽略 __MACOSX / .DS_Store / Thumbs.db / Desktop.ini；
   - 文件名按 decode_zip_filename 还原编码（不改 zip）；
   - 内容指纹 = zip 中央目录 CRC32 + 文件字节数（比对阶段不解压音频，只在写迁移包时读取字节）。
 
@@ -25,9 +25,12 @@ import sys
 import zipfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OLD_INDEX = r"C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19\index\index.json"
+if __package__:
+    from . import catalog_paths as paths
+else:
+    import catalog_paths as paths
 
-# 与旧索引器一致的音频扩展名 / 垃圾文件名（复制常量，不 import 旧模块的副作用）
+# 与项目索引器一致的音频扩展名 / 垃圾文件名（复制常量，不 import 旧模块的副作用）
 AUDIO_EXT = {
     ".ogg", ".wav", ".mp3", ".opus", ".mid", ".midi", ".m4a", ".aac", ".flac",
     ".amr", ".oga", ".wma", ".aif", ".aiff", ".mka", ".imy", ".3gp", ".m4r",
@@ -37,7 +40,7 @@ JUNK = {"__macosx", ".ds_store", "thumbs.db", "desktop.ini"}
 
 
 def decode_name(info):
-    """还原未设 UTF-8 标志、被 zipfile 按 cp437 解码的 GBK/UTF-8 文件名（与旧索引器一致）。"""
+    """还原未设 UTF-8 标志、被 zipfile 按 cp437 解码的 GBK/UTF-8 文件名（与项目索引器一致）。"""
     name = info.filename
     if info.flag_bits & 0x800:
         return name, False
@@ -94,21 +97,12 @@ def zip_audio_entries(zpath):
     return out
 
 
-def load_index():
-    idx = json.load(open(OLD_INDEX, encoding="utf-8"))
-    root = idx.get("meta", {}).get("source_root") or r"D:\铃声音效合集"
-    # 第 22 项（素材库路径可配置）：library.json 里设置了素材库目录时覆盖索引默认（--root 仍可显式指定）
-    try:
-        if os.path.join(HERE, "tools") not in sys.path:
-            sys.path.insert(0, os.path.join(HERE, "tools"))
-        import catalog_library
-        root = catalog_library.configured_or_none() or root
-    except Exception:
-        pass
-    return idx, root
+def load_index(directory=None, source_root=None):
+    idx = paths.load_index(directory)
+    return idx, paths.source_root(source_root, directory=directory, meta=idx.get("meta", {}))
 
 
-def build_plan(idx, root, only_group=""):
+def build_plan(idx, root, only_group="", *, staged=None):
     pkgs = {p["id"]: p for p in idx.get("packages", [])}
     groups = []
     for g in idx.get("dup_groups", []):
@@ -117,7 +111,7 @@ def build_plan(idx, root, only_group=""):
         prim = pkgs.get(g["primary"])
         if not prim:
             continue
-        prim_zip = os.path.join(root, prim["path"])
+        prim_zip = paths.package_file(root, prim["path"], staged)
         prim_entries = zip_audio_entries(prim_zip) if os.path.isfile(prim_zip) else []
         prim_fps = set((info.CRC, info.file_size) for _p, _n, info in prim_entries)
         prim_paths = {}
@@ -130,7 +124,7 @@ def build_plan(idx, root, only_group=""):
             mp = pkgs.get(mid)
             if not mp:
                 continue
-            mz = os.path.join(root, mp["path"])
+            mz = paths.package_file(root, mp["path"], staged)
             if not os.path.isfile(mz):
                 continue
             entries = zip_audio_entries(mz)
@@ -236,7 +230,7 @@ def migration_markdown(plan, report, out_dir):
     L.append("- 生成时间：" + report["generated_at"] + "（本机时间）")
     L.append("- 索引生成时间：" + plan.get("index_generated_at", ""))
     L.append("- 迁移包目录：`" + out_dir + "`")
-    L.append("- **只读生成**：原始合集 `D:\\铃声音效合集` 未被修改；迁移包是候选新 zip，需人工核对后再替换代表包并重建索引。")
+    L.append("- **只读生成**：所选素材库未被修改；迁移包是候选新 zip，需人工核对后再替换代表包并重建索引。")
     L.append("")
     L.append("## 一、摘要")
     L.append("")
@@ -278,7 +272,7 @@ def migration_markdown(plan, report, out_dir):
     L.append("1. 生成迁移包：`python tools/catalog_fp.py export --out \"<目录>\"`（本单已生成）；核对 `migration_export_report.json`。")
     L.append("2. 抽查：用压缩工具打开迁移包，确认条目数 = 代表包条目数 + 独有音频数，且 `__from_` 改名文件存在。")
     L.append("3. 替换代表包：把迁移包重命名/复制为对应代表包的原始路径（如 `" + (plan["groups"][0]["primary"]["path"] if plan["groups"] else "") + "` 这类路径），旧代表包先另存备份。")
-    L.append("4. 重建索引：按入库流程运行 `python tools/import_package.py --replace ...` 或旧索引器 + `tools/build_catalog.py`、`tools/validate_catalog.py`，确认新代表包的 `audio_unique` = 旧值 + 独有音频数。")
+    L.append("4. 重建索引：按入库流程运行 `python tools/import_package.py --replace ...` 或 `tools/build_index.py` + `tools/build_catalog.py`、`tools/validate_catalog.py`，确认新代表包的 `audio_unique` = 旧值 + 独有音频数。")
     L.append("5. 移除成员包：确认新代表包可试听、文件清单齐全后，再把成员包移出合集并重建索引。")
     L.append("")
     L.append("> 本工具不改动原始合集、旧索引与本工作区索引；如不放心，可先在副本目录用 `--root` 参数试验。")
@@ -288,13 +282,11 @@ def migration_markdown(plan, report, out_dir):
 def main():
     ap = argparse.ArgumentParser(description="近重复包成员独有音频：只读清单 / 生成迁移 zip")
     ap.add_argument("cmd", choices=["plan", "export"])
-    ap.add_argument("--root", default="")
+    paths.add_arguments(ap, root_alias=True)
     ap.add_argument("--out", default="")
     ap.add_argument("--group", default="")
     args = ap.parse_args()
-    idx, root = load_index()
-    if args.root:
-        root = args.root
+    idx, root = load_index(args.index_dir, args.source_root)
     plan = build_plan(idx, root, args.group)
     if args.cmd == "plan":
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
