@@ -28,17 +28,22 @@ import sys
 import time
 import zipfile
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if __package__:
+    from . import catalog_paths as paths, release_guard as guard, build_exe
+else:
+    import catalog_paths as paths
+    import release_guard as guard
+    import build_exe
+
+HERE = paths.SITE_ROOT
 TOOLS = os.path.join(HERE, "tools")
-INDEX = os.path.join(HERE, "index")
 DIST = os.path.join(HERE, "dist")
-SHOTS_DIR = os.path.join(HERE, ".workbuddy", "shots")
+SHOTS_DIR = os.path.join(paths.DATA_DIR, "shots")
 # 第 28 项：onedir 产物是 dist/RingtoneArchive/（RingtoneArchive.exe + _internal/）
 APP_DIR = os.path.join(DIST, "RingtoneArchive")
 EXE = os.path.join(APP_DIR, "RingtoneArchive.exe")
 INTERNAL = os.path.join(APP_DIR, "_internal")
 ENTRY = os.path.join(TOOLS, "exe_entry.py")
-CATALOG_DATA = os.path.join(INDEX, "catalog_data.js")
 EXE_NAME = "RingtoneArchive.exe"
 README_NAME = "使用说明.txt"
 SUMS_NAME = "SHA256SUMS.txt"
@@ -100,8 +105,8 @@ README_TEMPLATE = """===========================================================
   「试听」是按需从素材库目录里的 zip 现场解压音频，所以需要一个
   包含各品牌子文件夹的素材库根目录。
 
-  · 本机默认素材库：D:\\铃声音效合集（随目录索引一起提供时用它；
-    只读解压，不复制、不改动、不删除你的任何文件）。
+  · 默认素材库取自随包索引，可用服务命令 --source-root 指定本次路径。
+    试听只读解压，不改动或删除文件。
   · 素材库不在默认位置（或没有这个目录）：
       页面右上角状态灯 → 服务面板 →「素材库目录（试听来源）」
       → 点「浏览…」选目录，或点「输入路径」粘贴完整路径；
@@ -216,11 +221,11 @@ def app_version():
     return ""
 
 
-def load_stats():
+def load_stats(directory=None):
     """读 index/catalog_data.js 的 stats（包数/子包/音频/体积/品牌/系统家族）。"""
     out = {}
     try:
-        with open(CATALOG_DATA, "r", encoding="utf-8") as fh:
+        with open(os.path.join(paths.index_dir(directory), "catalog_data.js"), "r", encoding="utf-8") as fh:
             raw = fh.read()
         i = raw.find("=")
         j = raw.rstrip()
@@ -261,17 +266,13 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-# 会打进 exe 的源码（build_exe.py 的 --hidden-import 清单 + 入口 + 模板 + 手工维护的 SW）：
-# 只有这些比 exe 新才提示重新打包；build_*.py / validate_catalog.py 等开发脚本不进 exe，不算。
-BUNDLED_SOURCES = [
-    "exe_entry.py", "catalog_service.py", "serve_catalog.py", "catalog_tray.py",
-    "catalog_qr.py", "catalog_library.py", "catalog_diag.py", "catalog_synth.py",
-    "app_window.py", "catalog_paths.py",
-]
+# 和 PyInstaller 使用同一份源文件清单；构建期的 catalog_fp、release_guard 等不进入 EXE。
+BUNDLED_SOURCES = build_exe.RUNTIME_SOURCES
 
 
-def src_newest():
+def src_newest(directory=None):
     """返回 (mtime, 路径) 中最新的「会打进 exe 的源码」时间（见 BUNDLED_SOURCES 与 templates/、index/ 入口产物）。"""
+    INDEX = paths.index_dir(directory)
     newest = (0.0, "")
     cands = [os.path.join(TOOLS, f) for f in BUNDLED_SOURCES]
     cands += [os.path.join(HERE, "templates", f) for f in
@@ -288,6 +289,14 @@ def src_newest():
     return newest
 
 
+def warn_stale(directory=None):
+    if not os.path.isfile(EXE):
+        return
+    newest_t, newest_p = src_newest(directory)
+    if newest_t > os.path.getmtime(EXE):
+        print("提示：exe 比部分源码旧（最新：%s），发布前请重新构建。" % newest_p)
+
+
 def shot_src(name):
     """截图素材的源路径：优先 .workbuddy/shots/，缺了回退 dist/.workbuddy/shots/；都没有返回 None。"""
     for d in (SHOTS_DIR, SHOTS_FALLBACK_DIR):
@@ -297,18 +306,21 @@ def shot_src(name):
     return None
 
 
-def check_inputs():
+def check_inputs(directory=None):
     """检查生成分享包需要的输入；返回缺失项列表（空 = 齐全）。"""
     missing = []
     if not os.path.isfile(EXE):
         missing.append(EXE + "（先执行 python tools/build_exe.py 打包）")
     if not app_version():
         missing.append(ENTRY + "（读不到 VERSION）")
+    CATALOG_DATA = os.path.join(paths.index_dir(directory), "catalog_data.js")
     if not os.path.isfile(CATALOG_DATA):
         missing.append(CATALOG_DATA)
     for name, _arc in SHOTS:
         if shot_src(name) is None:
             missing.append(os.path.join(SHOTS_DIR, name) + "（截图素材；也可放 dist/.workbuddy/shots/ 同名文件）")
+    guard.append_errors(missing, guard.check_source, paths.index_dir(directory))
+    guard.append_errors(missing, guard.app_files, APP_DIR)
     return missing
 
 
@@ -384,19 +396,13 @@ def _add_bytes(zf, arc, data, dt):
 
 
 def _internal_files():
-    """遍历 _internal/ 下全部文件：返回 [(绝对路径, zip 内相对路径(用 / 分隔), 大小)]，按相对路径排序（重复构建字节一致）。"""
-    out = []
-    for root, dirs, files in os.walk(INTERNAL):
-        dirs.sort()
-        for fn in sorted(files):
-            p = os.path.join(root, fn)
-            rel = os.path.relpath(p, APP_DIR).replace("\\", "/")
-            try:
-                out.append((p, rel, os.path.getsize(p)))
-            except OSError:
-                pass
-    out.sort(key=lambda x: x[1])
-    return out
+    """从核验过的清单生成文件列表；文件消失或不可读时停止构建。"""
+    files = []
+    for rel in guard.app_files(APP_DIR):
+        if rel.startswith("_internal/"):
+            path = os.path.join(APP_DIR, rel)
+            files.append((path, rel, os.path.getsize(path)))
+    return files
 
 
 def _app_total_size():
@@ -410,21 +416,18 @@ def _app_total_size():
     return total
 
 
-def build(out_path=None, quiet=False):
+def build(out_path=None, quiet=False, directory=None):
     t0 = time.time()
-    missing = check_inputs()
+    missing = check_inputs(directory)
     if missing:
-        print("缺少生成分享包需要的输入：")
+        print("分享包检查未通过：")
         for m in missing:
             print("  -", m)
         return 1
     version = app_version()
     exe_stat = os.stat(EXE)
     exe_sha = sha256_file(EXE)
-    newest_t, newest_p = src_newest()
-    if newest_t > exe_stat.st_mtime + 1.0:
-        print("提示：dist\\RingtoneArchive\\RingtoneArchive.exe 比部分源码旧（最新：%s，%s）；建议先 python tools/build_exe.py 重新打包再生成分享包。"
-              % (os.path.relpath(newest_p, HERE), time.strftime("%Y-%m-%d %H:%M", time.localtime(newest_t))))
+    warn_stale(directory)
     top = "RingtoneArchive-v%s-win64" % version
     out = os.path.abspath(out_path) if out_path else os.path.join(DIST, top + ".zip")
     out_dir = os.path.dirname(out)
@@ -432,7 +435,7 @@ def build(out_path=None, quiet=False):
         os.makedirs(out_dir, exist_ok=True)
 
     build_time = time.strftime("%Y-%m-%d %H:%M", time.localtime(exe_stat.st_mtime))
-    stats = load_stats()
+    stats = load_stats(directory)
     app_size = _app_total_size()
     readme = readme_text(version, build_time, exe_stat.st_size, exe_sha, stats, app_size).encode("utf-8-sig")
 
@@ -487,6 +490,9 @@ def build(out_path=None, quiet=False):
             for arc_name, data, mt, _note in shots:
                 _add_bytes(zf, top + "/" + arc_name, data, _zip_dt(mt))
             _add_bytes(zf, top + "/" + SUMS_NAME, sums, exe_dt)
+        expected = {EXE_NAME} | {rel for _, rel, _ in internal}
+        extras = {README_NAME, SUMS_NAME} | {arc for _, arc in SHOTS}
+        guard.check_archive(tmp, top, expected, extras)
         os.replace(tmp, out)
     except PermissionError as exc:
         try:
@@ -530,23 +536,22 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="生成绿色版 zip 分享包（onedir 程序目录 + 使用说明 + 截图，解压即用）")
     parser.add_argument("--check", action="store_true", help="只检查输入是否齐全，不生成")
     parser.add_argument("--out", default=None, help="输出 zip 路径（默认 dist/RingtoneArchive-v<版本>-win64.zip）")
-    ns = parser.parse_args(argv)
+    ns = paths.add_arguments(parser).parse_args(argv)
+    directory = ns.index_dir
     if ns.check:
-        missing = check_inputs()
+        warn_stale(directory)
+        missing = check_inputs(directory)
         if missing:
-            print("缺少：")
+            print("构建检查未通过：")
             for m in missing:
                 print("  -", m)
             return 1
         version = app_version()
         exe_stat = os.stat(EXE)
-        newest_t, newest_p = src_newest()
         print("输入齐全：%s（v%s，%s 字节，修改于 %s）；4 张截图素材齐全；索引统计可读。"
               % (EXE_NAME, version, _fmt_int(exe_stat.st_size), time.strftime("%Y-%m-%d %H:%M", time.localtime(exe_stat.st_mtime))))
-        if newest_t > exe_stat.st_mtime + 1.0:
-            print("提示：exe 比部分源码旧（最新：%s）；建议先 python tools/build_exe.py 重新打包。" % os.path.relpath(newest_p, HERE))
         return 0
-    return build(out_path=ns.out)
+    return build(out_path=ns.out, directory=directory)
 
 
 if __name__ == "__main__":
