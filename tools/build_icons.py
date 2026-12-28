@@ -7,8 +7,11 @@
 import os
 from PIL import Image, ImageDraw
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(HERE, "index")
+if __package__:
+    from . import catalog_paths as paths
+else:
+    import catalog_paths as paths
+
 ACCENT = (37, 99, 235, 255)
 WHITE = (255, 255, 255, 255)
 
@@ -60,7 +63,9 @@ def draw_icon(size, maskable=False):
     return img.resize((size, size), Image.LANCZOS)
 
 
-def main():
+def main(argv=None):
+    OUT = paths.parse_paths("生成目录页 PNG 图标", argv).index_dir
+    os.makedirs(OUT, exist_ok=True)
     targets = [
         ("icon-192.png", 192, False),
         ("icon-512.png", 512, False),
