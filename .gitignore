@@ -1,5 +1,10 @@
 # 本地开发记录与个人数据
 .workbuddy/
+# 本机索引的两份原始输入（index.json、files.jsonl）须保留并另行备份。
+# 按仓库约定，输入、补充表、入库备份及生成页面均不提交。测试夹具在 tests/fixtures/。
+/index/
+# README 的自建库示例
+/my-index/
 # 构建与发布产物（可运行版本见 GitHub Releases）
 dist/
 build/
