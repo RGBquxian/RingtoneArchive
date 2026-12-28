@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""年份补强（在当前工作区运行）：对 111 个无年份提示的包补录“机型/上市年”。
+"""年份补强（在当前工作区运行）：对无年份提示的包补录“机型/上市年”。
 
-输入：旧工作区 index/{index.json,year_hints.json}（只读）
+输入：所选目录中的 index.json、年份基表或 v2 表（可选）
 输出（当前工作区 index/）：
   year_supplement.json  补录表本体（逐包：id/name/year|range/confidence/evidence/source），可继续增补
-  year_hints_v2.json    合并后的年份提示（旧 999 包 + 补录），格式与原 year_hints.json 指标一致（同口径）
+  year_hints_v2.json    合并后的年份提示（基表 + 补录），格式与原 year_hints.json 指标一致（同口径）
   year_report.json      新旧对比 + 未补项分类
   year_supplement.md    可读版（人看用）
 
@@ -12,9 +12,10 @@
 """
 import os, json, collections, datetime, re
 
-OLD = r"C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19"
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT = os.path.join(HERE, "index")
+if __package__:
+    from ._config import paths, year_inputs
+else:
+    from _config import paths, year_inputs
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "year_research.py")
 
 GROUPS = {
@@ -49,13 +50,12 @@ def summarize(hints):
     return cnt
 
 
-def main():
-    idx = json.load(open(os.path.join(OLD, "index", "index.json"), encoding="utf-8"))
-    old = json.load(open(os.path.join(OLD, "index", "year_hints.json"), encoding="utf-8"))
+def main(argv=None):
+    OUT = paths.parse_paths("合并本地年份提示与补录", argv).index_dir
+    idx, old, plan, base = year_inputs(OUT, load_plan())
     hp = old["packages"]
     pkgs = idx["packages"]
     by_id = {p["id"]: p for p in pkgs}
-    plan = load_plan()
 
     now = datetime.datetime.now().isoformat(timespec="seconds")
 
@@ -90,12 +90,12 @@ def main():
         return {
             "total": n_total,
             "with_hint": len(hints),
-            "with_hint_pct": round(100 * len(hints) / n_total, 1),
+            "with_hint_pct": round(100 * len(hints) / n_total, 1) if n_total else 0.0,
             "by_src": {k: c.get(k, 0) for k in ["explicit", "os", "os_est", "model", "entry", "research"]},
             "by_conf": {"high": cc.get("high", 0), "mid": cc.get("mid", 0), "low": cc.get("low", 0)},
-            "conf_high_pct": round(100 * cc.get("high", 0) / n_total, 1),
-            "conf_mid_pct": round(100 * cc.get("mid", 0) / n_total, 1),
-            "conf_low_pct": round(100 * cc.get("low", 0) / n_total, 1),
+            "conf_high_pct": round(100 * cc.get("high", 0) / n_total, 1) if n_total else 0.0,
+            "conf_mid_pct": round(100 * cc.get("mid", 0) / n_total, 1) if n_total else 0.0,
+            "conf_low_pct": round(100 * cc.get("low", 0) / n_total, 1) if n_total else 0.0,
             "no_hint": n_total - len(hints),
         }
 
@@ -105,7 +105,7 @@ def main():
 
     out = {
         "generated_at": now,
-        "based_on": OLD + r"\index\year_hints.json",
+        "based_on": base,
         "summary": {"packages": pkg_sum, "subpackages": sub_sum},
         "packages": {k: new_hints[k] for k in sorted(new_hints)},
         "subpackages": old.get("subpackages", {}),
@@ -117,7 +117,7 @@ def main():
     # ---- 3) 补录表本体
     sup_doc = {
         "generated_at": now,
-        "based_on": OLD + r"\index\year_hints.json",
+        "based_on": base,
         "note": "逐包结论：year=补出单年 / range=补出区间 / 两者皆 null=明确留空（reason 说明）。confidence 仅对补出项有效。",
         "count": {
             "no_hint_before": sum(1 for p in pkgs if p["id"] not in hp),
@@ -160,9 +160,9 @@ def main():
         json.dump(report, f, ensure_ascii=False, indent=1)
 
     # ---- 5) 可读版 md
-    L = ["# 年份补强结果（111 个无年份提示包）", "",
+    L = [f"# 年份补强结果（{len(sup)} 个无年份提示包）", "",
          f"生成时间：{now}",
-         f"依据：旧工作区 `index/year_hints.json`（999/1110 有提示）；本工作区仅新增 `research` 来源。",
+         f"依据：{base}（{len(hp)}/{len(pkgs)} 有提示），本次补录 research 来源。",
          "",
          f"- 补出：单年 {sup_doc['count']['filled_year']} 包、区间 {sup_doc['count']['filled_range']} 包",
          f"- 留空：{sup_doc['count']['left_empty']} 包（合集/多代/系统子版本/取消机型等）",
