@@ -13,9 +13,8 @@ import hashlib
 import json
 import mimetypes
 import os
-import posixpath
-import shutil
 import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -24,43 +23,20 @@ import urllib.parse
 import zipfile
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
-# 第 16/28 项（EXE 打包）：打包运行（sys.frozen）时，站点根目录是 sys._MEIPASS（onedir 的 _internal）；
-# 源码运行时仍是项目根目录，行为不变。EXE 里 index/ 与 index/embed_index.json 都打进 _MEIPASS，
-# 服务是短生命周期进程，不依赖外部工作区；状态文件写 %LOCALAPPDATA%\RingtoneArchive\（见 catalog_paths）。
-FROZEN = bool(getattr(sys, "frozen", False))
-if FROZEN:
-    HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
-else:
-    HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if HERE not in sys.path:
-    sys.path.insert(0, HERE)
-if FROZEN:
-    # tools 目录已打包为顶层模块（打包脚本 --paths tools），直接按模块导入
-    import catalog_qr, catalog_library as lib, catalog_synth
-else:
-    from tools import catalog_qr, catalog_synth
-    _TOOLS_DIR = os.path.join(HERE, "tools")
-    if _TOOLS_DIR not in sys.path:
-        sys.path.append(_TOOLS_DIR)
-    import catalog_library as lib
+# 直接运行、模块调用与 onedir 共用路径解析。推迟加载索引，使空目录也能查看 --help。
+_TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+import catalog_paths as _paths
+import catalog_access as access
+import catalog_audio as audio
+import catalog_process as process
+import catalog_qr, catalog_library as lib, catalog_synth
 
-ICON_PATH = os.path.join(HERE, "index", "icon-192.png")
-OLD_INDEX = r"C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19\index\index.json"
-OLD_DIR = os.path.dirname(OLD_INDEX)
-# 第 16 项：打包时把旧工作区的 index.json（约 1.7 MB，只读）压进 index/embed_index.json，EXE 脱离旧工作区也能试听。
-EMBED_INDEX = os.path.join(HERE, "index", "embed_index.json")
-if os.path.isfile(OLD_INDEX):
-    with open(OLD_INDEX, encoding="utf-8") as f:
-        INDEX = json.load(f)
-else:
-    with open(EMBED_INDEX, encoding="utf-8") as f:
-        INDEX = json.load(f)
-PACKAGES = {p["id"]: p for p in INDEX["packages"]}
-# 第 22 项（素材库路径可配置）：素材库根目录不再硬编码。默认根来自索引 meta.source_root
-# （通常 D:\铃声音效合集），用户可在页面服务面板 / 托盘菜单 / 命令行设置自定义目录，
-# 持久化在 <数据目录>\library.json（catalog_library 读写，数据目录见 catalog_paths）。SOURCE_ROOT 是运行时生效值，
-# apply_library_root() 在启动、设置、恢复默认时更新它并清空音频缓存。
-DEFAULT_ROOT = INDEX.get("meta", {}).get("source_root") or lib.DEFAULT_ROOT
+HERE = _paths.SITE_ROOT
+INDEX_DIR = _paths.index_dir()
+PACKAGES = {}
+DEFAULT_ROOT = _paths.DEFAULT_SOURCE_ROOT
 SOURCE_ROOT = DEFAULT_ROOT
 ROOT_IS_CUSTOM = False
 ROOT_OK = False
@@ -80,38 +56,13 @@ FFMPEG_EXTS = {"amr", "wma", "aiff", "aif", "ape", "qcp"}
 
 
 def find_ffmpeg():
-    """探测可用的 ffmpeg：环境变量 RINGTONE_FFMPEG → PATH → 可选组件目录 → 已安装的 imageio_ffmpeg（可选）。
-
-    第 30 项起打包版不再自带 ffmpeg（imageio_ffmpeg 约 100 MB 移出主包），用户把 ffmpeg.exe 放到
-    可选组件目录（<程序目录>\\ffmpeg\\ 或 <数据目录>\\ffmpeg\\，见 catalog_paths.optional_ffmpeg_dirs）
-    即可恢复 amr / wma / aiff / ape / qcp 转码；都没有时这 6 类降级，其余 97% 照常试听。"""
-    env = os.environ.get("RINGTONE_FFMPEG") or ""
-    if env.strip().lower() in ("0", "off", "none"):
-        return None  # 显式禁用：用于排查或不希望启用转码时（如 RINGTONE_FFMPEG=off）
-    if env and os.path.isfile(env):
-        return env
-    found = shutil.which("ffmpeg")
-    if found:
-        return found
-    try:
-        import catalog_paths as _cp
-        opt = _cp.find_optional_ffmpeg()
-        if opt:
-            return opt
-    except Exception:
-        pass
-    try:
-        import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if exe and os.path.isfile(exe):
-            return exe
-    except Exception:
-        pass
-    return None
+    import catalog_ffmpeg
+    return catalog_ffmpeg.detect()[0] or None
 
 
 FFMPEG = find_ffmpeg()
 FFMPEG_LOCK = threading.Lock()
+FFMPEG_ACTION_LOCK = threading.Lock()
 # 第 30 项延伸（按需下载 ffmpeg）：后台下载状态，供 /__ffmpeg 轮询与前端提示。
 # status: idle | downloading | done | error
 FFMPEG_DL = {"status": "idle", "bytes": 0, "error": "", "path": ""}
@@ -168,10 +119,14 @@ def cache_put(pid, entry, value):
 
 def transcode_mp3(data):
     """用 ffmpeg 管道把内存中的音频转成单声道 MP3；未安装 ffmpeg 或转换失败返回 None。"""
-    if not FFMPEG or not data:
+    if not data:
+        return None
+    # 不能仅信任服务启动时缓存的路径。转码前重新校验收据与文件摘要。
+    executable = refresh_ffmpeg()
+    if not executable:
         return None
     cmd = [
-        FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", "pipe:0",
+        executable, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", "pipe:0",
         "-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-b:a", "96k",
         "-ac", "1", "-ar", "44100", "-f", "mp3", "pipe:1",
     ]
@@ -190,17 +145,10 @@ BIND_HOST = "127.0.0.1"
 BIND_PORT = 8765
 LAN_MODE = False
 HTTPD = None
-PENDING_ACTION = None
-if FROZEN:
-    # 打包版（第 28 项起 onedir）：状态文件写 %LOCALAPPDATA%\RingtoneArchive\（见 catalog_paths），
-    # 不写进程序目录 / _internal（可能只读，且升级/删除目录时会被清掉）
-    import catalog_paths as _paths
-else:
-    _TOOLS = os.path.join(HERE, "tools")
-    if _TOOLS not in sys.path:
-        sys.path.append(_TOOLS)
-    import catalog_paths as _paths
-DATA_ROOT = _paths.DATA_ROOT
+LAN_HTTPD = None
+MODE_LOCK = threading.RLock()
+STOPPING = False
+ACCESS = access.Access()
 DATA_DIR = _paths.DATA_DIR
 STATE_FILE = os.path.join(DATA_DIR, "catalog_service.json")
 
@@ -226,29 +174,21 @@ def clear_state_if_self():
     try:
         with open(STATE_FILE, encoding="utf-8") as fh:
             state = json.load(fh)
-        if state.get("pid") == os.getpid():
+        if state.get("instance_id") == process.identity(__file__, "service")["instance_id"]:
             os.remove(STATE_FILE)
     except (OSError, ValueError):
         pass
 
 
-def write_state(lan):
-    """把当前进程的服务信息写回状态文件（切换模式/重启后 PID 不变）。"""
-    try:
-        os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
-        state = {
-            "pid": os.getpid(),
-            "url": "http://127.0.0.1:%d/index/catalog.html" % BIND_PORT,
-            "mode": "lan" if lan else "local",
-            "host": "0.0.0.0" if lan else "127.0.0.1",
-            "port": BIND_PORT,
-        }
-        if lan:
-            state["lan_url"] = "http://%s:%d/index/catalog.html" % (lan_ip(), BIND_PORT)
-        with open(STATE_FILE, "w", encoding="utf-8") as fh:
-            json.dump(state, fh, ensure_ascii=False, indent=2)
-    except OSError:
-        pass
+def write_state(lan, address="127.0.0.1"):
+    """只有服务进程写状态，避免启动器覆盖随机管理令牌。"""
+    state = {
+        **process.identity(__file__, "service"), "token": ACCESS.admin,
+        "url": "http://127.0.0.1:%d/index/catalog.html" % BIND_PORT,
+        "mode": "lan" if lan else "local",
+        "host": address, "port": BIND_PORT, **_paths.runtime_options(),
+    }
+    access.write_record(STATE_FILE, state)
 
 
 def _check_root(root):
@@ -354,15 +294,120 @@ def zip_path(pid):
     p = PACKAGES.get(pid)
     if not p:
         return None
-    return os.path.join(SOURCE_ROOT, p["path"])
+    return audio.archive_path(SOURCE_ROOT, p["path"])
 
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=HERE, **kwargs)
+        super().__init__(*args, directory=INDEX_DIR, **kwargs)
+
+    def send_head(self):
+        # GET 与 HEAD 都只开放 /index/ 下的站点资源，禁止列出工作区或原始输入。
+        try:
+            path = urllib.parse.unquote(self.path.partition("?")[0], errors="strict")
+        except UnicodeDecodeError:
+            self.send_error(400, "Invalid request path")
+            return None
+        if ("\\" in path or "\x00" in path or "%" in path
+                or any(part.startswith(".") for part in path.split("/"))):
+            self.send_error(404, "File not found")
+            return None
+        if path in ("/", "/index", "/index/"):
+            self.send_response(302)
+            self.send_header("Location", "/index/catalog.html")
+            self.end_headers()
+            return None
+        self.asset = (_paths.public_asset(self.directory, path[len("/index/"):])
+                      if path.startswith("/index/") else None)
+        if not self.asset:
+            self.send_error(404, "File not found")
+            return None
+        if not self.local and path == "/index/catalog_data.js":
+            # 兼容本批前生成的目录。旧版会把绝对素材路径写入 meta。
+            return self.public_catalog()
+        return super().send_head()
+
+    def public_catalog(self):
+        import io
+        prefix = "window.CATALOG = "
+        try:
+            with open(self.asset, encoding="utf-8") as inp:
+                original = inp.read().strip()
+            if not original.startswith(prefix):
+                raise ValueError
+            data = json.loads(original[len(prefix):].removesuffix(";"))
+            data.get("meta", {}).pop("source_root", None)
+            data.get("dup_migration", {}).pop("error", None)
+            body = (prefix + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";").encode()
+        except (OSError, ValueError, TypeError, AttributeError):
+            return self.send_error(404, "Catalog unavailable")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/javascript; charset=utf-8")
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        return io.BytesIO(body)
+
+    def list_directory(self, path):
+        self.send_error(404, "File not found")
+        return None
+
+    def translate_path(self, path):
+        return self.asset
+
+    def end_headers(self):
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "DENY")
+        super().end_headers()
+
+    def denied(self):
+        self.send_json({"ok": False, "error": "访问未授权，请从本机打开目录或重新扫码。"}, 403)
+        return False
+
+    def check_access(self, *, write=False):
+        if not self.path.startswith("/"):
+            return self.denied()
+        scope = access.same_site(self.headers, BIND_PORT, ACCESS.address, write=write)
+        self.local = (self.server is HTTPD and scope == "local"
+                      and self.client_address[0] in ("127.0.0.1", "::1"))
+        if self.local:
+            return True
+        if self.server is not LAN_HTTPD or scope != "lan" or not LAN_MODE or write:
+            return self.denied()
+        if self.command == "GET" and self.path.startswith("/__pair?"):
+            codes = urllib.parse.parse_qs(self.path.partition("?")[2]).get("code", [])
+            sid = ACCESS.pair(codes[0]) if len(codes) == 1 else None
+            if not sid:
+                return self.denied()
+            self.send_response(303)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Set-Cookie", "ringtone_session=%s; HttpOnly; SameSite=Lax; Path=/; Max-Age=%s"
+                             % (sid, access.SESSION_SECONDS))
+            self.send_header("Location", "/index/catalog.html")
+            self.end_headers()
+            return False
+        if not ACCESS.authorized(self.headers):
+            return self.denied()
+        return True
+
+    def do_OPTIONS(self):
+        self.denied()
+
+    def do_HEAD(self):
+        if self.check_access():
+            super().do_HEAD()
 
     def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
+        if not self.check_access():
+            return
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/__service/token":
+            if not self.local or access.header(self.headers, "X-Ringtone-Bootstrap") != "1":
+                return self.denied()
+            return self.send_json({"token": ACCESS.admin})
+        if not self.local and parsed.path.startswith("/__") and parsed.path not in ("/__audio", "/__status"):
+            return self.denied()
         if parsed.path == "/__audio":
             self.serve_audio(urllib.parse.parse_qs(parsed.query))
             return
@@ -384,20 +429,27 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
-        parsed = urllib.parse.urlparse(self.path)
-        if parsed.path != "/__service":
+        if self.path != "/__service":
             self.send_error(404, "not found")
             return
-        length = 0
+        if not self.check_access(write=True):
+            return
+        if not ACCESS.manages(self.headers):
+            return self.denied()
+        content_type = (access.header(self.headers, "Content-Type") or "").partition(";")[0]
+        if content_type.strip().lower() != "application/json":
+            return self.send_json({"ok": False, "error": "需要 application/json"}, 415)
+        length = access.header(self.headers, "Content-Length") or ""
+        if ("Transfer-Encoding" in self.headers or not length.isascii() or not length.isdecimal()
+                or len(length) > 5 or not 0 < int(length) <= 4096):
+            return self.send_json({"ok": False, "error": "无效的请求长度"}, 400)
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            length = 0
-        raw = self.rfile.read(min(length, 4096)) if length else b"{}"
-        try:
-            payload = json.loads(raw.decode("utf-8") or "{}")
-        except ValueError:
-            payload = {}
+            raw = self.rfile.read(int(length))
+            payload = json.loads(raw.decode("utf-8"))
+            if len(raw) != int(length) or not isinstance(payload, dict):
+                raise ValueError
+        except (ValueError, RecursionError):
+            return self.send_json({"ok": False, "error": "无效的请求内容"}, 400)
         action = str(payload.get("action") or "").strip()
         if action in ("library_set", "library_reset", "library_pick"):
             # 第 22 项：素材库目录设置/恢复默认/服务器端浏览——同步完成，不重启监听
@@ -407,13 +459,18 @@ class Handler(SimpleHTTPRequestHandler):
             # 第 23 项：导出诊断 / 反馈报告（只读采集，写 <数据目录>\catalog_diag_*.txt）——同步完成
             self.serve_diag_action()
             return
-        if action in ("ffmpeg_download", "ffmpeg_remove"):
-            # 第 30 项延伸：按需下载 ffmpeg（后台线程）/ 移除可选组件目录里的 ffmpeg.exe
-            self.serve_ffmpeg_action(action)
+        if action in ("ffmpeg_download", "ffmpeg_remove", "ffmpeg_enable"):
+            # 同一时刻仅受理一次组件操作。
+            with FFMPEG_ACTION_LOCK:
+                self.serve_ffmpeg_action(action)
             return
         self.serve_service_action(action)
 
     def serve_library_action(self, action, payload):
+        if os.environ.get("RINGTONE_SOURCE_ROOT"):
+            self.send_json({"ok": False, "error": "本次启动指定了素材库，请去掉 --source-root 或环境变量后重启再设置。",
+                            "library": library_info()}, 400)
+            return
         if action == "library_set":
             ok, err = set_library_root(payload.get("path"))
             if not ok:
@@ -422,7 +479,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json({"ok": True, "action": action, "library": library_info()})
             return
         if action == "library_pick":
-            # 在运行服务的这台电脑上弹出文件夹选择窗口（页面点「浏览…」时用；局域网手机点也会弹在电脑上）
+            # 文件夹选择器只允许在本机管理面板触发。
             initial = SOURCE_ROOT if ROOT_OK else (DEFAULT_ROOT if os.path.isdir(DEFAULT_ROOT) else "")
             path, dlg_err = lib.pick_folder(initial=initial)
             if dlg_err:
@@ -449,9 +506,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def serve_diag_action(self):
         """第 23 项（一键诊断 / 反馈报告）：在运行服务的这台电脑上生成诊断报告，返回文件名与路径。
@@ -467,15 +524,32 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json({"ok": False, "action": "diag", "error": "导出诊断报告失败：%s" % exc}, 500)
 
     def serve_service_action(self, action):
-        global PENDING_ACTION
+        global STOPPING, STARTED_AT
         if action not in ("lan_on", "lan_off", "restart", "stop"):
-            self.send_json({"ok": False, "error": "unknown action"}, 400)
-            return
-        self.send_json({"ok": True, "action": action, "accepted": True})
-        PENDING_ACTION = action
-        # 由 serve_forever() 所在的线程统一处理：关闭旧监听、切换模式后重新绑定，
-        # 全程在同一进程内完成，避免依赖子进程拉起导致服务丢失。
-        threading.Thread(target=lambda: HTTPD.shutdown(), daemon=True).start()
+            return self.send_json({"ok": False, "error": "unknown action"}, 400)
+        with MODE_LOCK:
+            if STOPPING:
+                return self.send_json({"ok": False, "error": "服务正在停止"}, 409)
+            try:
+                if action in ("lan_on", "lan_off"):
+                    switch_listener(action == "lan_on")
+                elif action == "restart":
+                    # 重载服务数据，保留监听与浏览器使用的端口，撤销旧手机会话。
+                    reload_index()
+                    ACCESS.reset(BIND_HOST if LAN_MODE else None)
+                    STARTED_AT = time.time()
+                else:
+                    STOPPING = True
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+                return self.send_json({"ok": False, "action": action, "accepted": False,
+                                       "error": "操作失败，原服务仍在运行：" + str(exc)}, 503)
+        try:
+            self.send_json({"ok": True, "action": action, "accepted": True,
+                            "mode": "lan" if LAN_MODE else "local"})
+        finally:
+            if action == "stop":
+                # 请求由单独线程处理，主线程负责最终关闭监听并清理本实例的状态。
+                HTTPD.shutdown()
 
     def serve_status(self):
         data = {
@@ -490,9 +564,17 @@ class Handler(SimpleHTTPRequestHandler):
             "ffmpeg": bool(FFMPEG),
             "synth": True,
         }
+        if not self.local:
+            info = library_info()
+            return self.send_json({k: data[k] for k in ("ok", "mode", "packages", "ffmpeg", "synth")} |
+                                  {"root_ok": info["root_ok"], "root_rev": info["root_rev"], "read_only": True})
+        data["instance_id"] = process.identity(__file__, "service")["instance_id"]
         data.update(library_info())
+        # 本机入库向导导出命令时沿用自定义索引目录，打包版不能把安装目录当作写入目标。
+        if not _paths.FROZEN and self.client_address[0] in ("127.0.0.1", "::1"):
+            data["index_dir"] = INDEX_DIR if INDEX_DIR != os.path.join(HERE, "index") else "index"
         if LAN_MODE:
-            data["lan_url"] = "http://%s:%d/index/catalog.html" % (lan_ip(), BIND_PORT)
+            data["lan_url"] = ACCESS.url(BIND_PORT)
         self.send_json(data)
 
     def serve_update(self, query):
@@ -523,34 +605,32 @@ class Handler(SimpleHTTPRequestHandler):
             st = {"installed": bool(FFMPEG), "path": FFMPEG or "", "source": "", "dirs": [], "target_dir": "", "error": str(exc)}
         st = dict(st)
         st["ok"] = True
-        st["ffmpeg"] = bool(FFMPEG)
+        st["ffmpeg"] = st.get("installed", False)
         st["download"] = dict(FFMPEG_DL)
         self.send_json(st)
 
     def serve_ffmpeg_action(self, action):
-        """第 30 项延伸：ffmpeg_download 启动后台下载（立即返回，前端轮询 /__ffmpeg）；ffmpeg_remove 删除。"""
+        """组件操作限本机。手动副本只停用，下载中不允许交叉启停。"""
         global FFMPEG_DL
-        if action == "ffmpeg_remove":
-            try:
-                import catalog_ffmpeg
-                r = catalog_ffmpeg.remove()
-            except Exception as exc:
-                r = {"ok": False, "error": str(exc)}
+        if FFMPEG_DL.get("status") == "downloading":
+            if action != "ffmpeg_download":
+                return self.send_json({"ok": False, "error": "正在下载，请稍后重试"}, 409)
+            return self.send_json({"ok": True, "action": action, "started": False, "already": True,
+                                   "download": dict(FFMPEG_DL)})
+        if action in ("ffmpeg_remove", "ffmpeg_enable"):
+            import catalog_ffmpeg
+            result = catalog_ffmpeg.remove() if action == "ffmpeg_remove" else catalog_ffmpeg.enable()
             refresh_ffmpeg()
             with AUDIO_CACHE_LOCK:
                 AUDIO_CACHE.clear()
             FFMPEG_DL.update({"status": "idle", "error": "", "bytes": 0, "path": ""})
-            out = {"ok": bool(r.get("ok")), "action": "ffmpeg_remove", "removed": r.get("removed", []), "ffmpeg": bool(FFMPEG)}
-            if not r.get("ok"):
-                out["error"] = r.get("error", "删除失败")
-            self.send_json(out, 200 if out["ok"] else 400)
-            return
-        # 已有下载在跑：直接告知进行中，不重复起线程
-        if FFMPEG_DL.get("status") == "downloading":
-            self.send_json({"ok": True, "action": "ffmpeg_download", "started": False, "already": True, "download": dict(FFMPEG_DL)})
-            return
+            return self.send_json(dict(result, action=action, ffmpeg=bool(FFMPEG)), 200 if result["ok"] else 400)
         FFMPEG_DL.update({"status": "downloading", "bytes": 0, "error": "", "path": ""})
-        threading.Thread(target=_ffmpeg_download_worker, daemon=True).start()
+        try:
+            threading.Thread(target=_ffmpeg_download_worker, daemon=True).start()
+        except RuntimeError as exc:
+            FFMPEG_DL.update(status="error", error=str(exc))
+            return self.send_json({"ok": False, "error": str(exc)}, 503)
         self.send_json({"ok": True, "action": "ffmpeg_download", "started": True, "download": dict(FFMPEG_DL)})
 
     def serve_qr(self, query):
@@ -564,7 +644,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not LAN_MODE:
                 self.send_json({"ok": False, "error": "lan mode is off"}, 409)
                 return
-            text = "http://%s:%d/index/catalog.html" % (lan_ip(), BIND_PORT)
+            text = ACCESS.url(BIND_PORT)
         try:
             data = catalog_qr.to_svg(catalog_qr.encode(text), title=text).encode("utf-8")
         except ValueError:
@@ -583,7 +663,10 @@ class Handler(SimpleHTTPRequestHandler):
     def serve_icon(self):
         """托盘图标用 PNG（index/icon-192.png 只读返回）。"""
         try:
-            with open(ICON_PATH, "rb") as fh:
+            icon = _paths.public_asset(INDEX_DIR, "icon-192.png")
+            if not icon:
+                raise FileNotFoundError
+            with open(icon, "rb") as fh:
                 data = fh.read()
         except OSError:
             self.send_json({"ok": False, "error": "icon missing"}, 404)
@@ -594,17 +677,19 @@ class Handler(SimpleHTTPRequestHandler):
         pid = (query.get("p") or [""])[0]
         directory = (query.get("d") or [""])[0]
         name = (query.get("n") or [""])[0]
-        if pid not in PACKAGES or not name:
+        if not pid or not name:
             self.send_error(400, "missing or invalid package/file")
             return
-        # files.jsonl uses the display marker `(root)` for files at the zip root;
-        # it is not a real directory and must not participate in zip path joining.
-        if directory.strip().lower() in ("(root)", "root", "."):
-            directory = ""
-        rel = "/".join(x for x in (directory, name) if x).replace("\\", "/")
-        rel = posixpath.normpath(rel).lstrip("/")
-        if rel.startswith("../") or rel == "..":
-            self.send_error(400, "invalid path")
+        if pid not in PACKAGES:
+            self.send_error(404, "package not found")
+            return
+        rel = audio.member_path(directory, name)
+        if not rel:
+            self.send_error(404, "unknown audio file")
+            return
+        expected_size = audio.registered_size(INDEX_DIR, pid, rel)
+        if expected_size is None:
+            self.send_error(404, "unregistered audio file")
             return
         ext = os.path.splitext(name.lower())[1]
         ctype = AUDIO_TYPES.get(ext) or mimetypes.guess_type(name)[0] or "application/octet-stream"
@@ -615,31 +700,24 @@ class Handler(SimpleHTTPRequestHandler):
         if not ROOT_OK:
             # 第 22 项：素材库目录不可用（未设置/目录不存在/没有索引中的 zip）→ 409，
             # 响应体里带中文原因，页面据此提示「设置素材库目录」，不和「单个文件缺失」混为一谈。
-            msg = ROOT_ERROR or "素材库目录不可用"
-            self.send_json({"ok": False, "error": msg, "root_ok": False,
-                            "source_root": SOURCE_ROOT, "root_error": msg}, 409)
-            return
+            msg = (ROOT_ERROR or "素材库目录不可用") if self.local else "素材库目录不可用，请在电脑上检查"
+            result = {"ok": False, "error": msg, "root_ok": False, "root_error": msg}
+            if self.local:
+                result["source_root"] = SOURCE_ROOT
+            return self.send_json(result, 409)
+        if not zpath:
+            return self.send_error(404, "archive unavailable")
         try:
             with zipfile.ZipFile(zpath) as zf:
-                # zip entries may use a leading directory; match exact normalized path.
-                candidates = {posixpath.normpath(x).lstrip("/"): x for x in zf.namelist()}
-                entry = candidates.get(rel)
-                if entry is None:
-                    # Metadata paths can omit a package root; allow unique suffix match.
-                    hits = [x for k, x in candidates.items() if k.endswith("/" + rel) or k == rel]
-                    if len(hits) != 1:
-                        self.send_error(404, "audio file not found in archive")
-                        return
-                    entry = hits[0]
-                info = zf.getinfo(entry)
-                if info.is_dir():
-                    self.send_error(404, "not an audio file")
-                    return
-                data = zf.read(entry)
+                info = audio.find_entry(zf, rel, expected_size)
+                if info is None:
+                    return self.send_error(404, "registered audio not found")
+                data = zf.read(info)
+                entry = (zpath, info.filename, info.CRC, info.file_size)
         except FileNotFoundError:
             self.send_error(404, "archive not found in library")
             return
-        except (OSError, zipfile.BadZipFile, KeyError) as e:
+        except (OSError, zipfile.BadZipFile, KeyError, RuntimeError, ValueError, EOFError):
             self.send_error(404, "archive unavailable")
             return
         # 非原生格式：内置合成器生成 WAV，或 ffmpeg 管道转 MP3（均在内存中完成，不写磁盘）。
@@ -660,7 +738,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if out:
                     data, ctype, mode = out, "audio/mpeg", "transcode"
                     cache_put(pid, entry, (data, ctype, mode))
-        # 音频播放器可能发起 Range 请求；同时允许目录页预览域跨源读取。
+        # 仅允许同源试听，保留播放器 Range 请求。
         range_header = self.headers.get("Range", "")
         start, end = 0, len(data) - 1
         if range_header.startswith("bytes="):
@@ -690,32 +768,128 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Cache-Control", "public, max-age=3600")
+        self.send_header("Cache-Control", "private, no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Audio-Mode", mode)
         self.end_headers()
         self.wfile.write(body)
 
     def log_message(self, fmt, *args):
-        if self.path.startswith("/__audio"):
+        if getattr(self, "path", "").startswith("/__audio"):
             super().log_message(fmt, *args)
 
 
+class CatalogServer(ThreadingHTTPServer):
+    # Windows 上 SO_REUSEADDR 可接管已有监听，冲突必须报告失败。
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        # HTTPServer 默认对绑定地址反查 DNS，离线时会阻塞局域网切换。
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+def bind_local(port):
+    """只在首次启动时尝试后续端口。构造函数已完成 bind 和 listen。"""
+    if not 0 <= port <= 65535:
+        raise ValueError("端口不合法")
+    for candidate in range(port, min(port + 40, 65536)):
+        try:
+            return CatalogServer(("127.0.0.1", candidate), Handler)
+        except OSError:
+            if candidate + 1 == min(port + 40, 65536):
+                raise
+
+
+def switch_listener(enabled, address=None):
+    """本机管理监听始终保留。单独在当前局域网网卡的同一端口增减只读监听。"""
+    global BIND_HOST, LAN_MODE, LAN_HTTPD
+    with MODE_LOCK:
+        if enabled == LAN_MODE:
+            return
+        previous = LAN_HTTPD
+        new = None
+        host = "127.0.0.1"
+        if enabled:
+            host = address or lan_ip()
+            if not host or host in ("127.0.0.1", "localhost", "0.0.0.0", "::1"):
+                raise OSError("没有可用的局域网地址")
+            new = CatalogServer((host, BIND_PORT), Handler)
+            try:
+                threading.Thread(target=new.serve_forever, args=(0.1,), daemon=True).start()
+            except Exception:
+                new.server_close()
+                raise
+        try:
+            write_state(enabled, host)
+        except Exception:
+            if new is not None:
+                new.shutdown()
+                new.server_close()
+            raise
+        ACCESS.reset(host if enabled else None)
+        BIND_HOST, LAN_MODE, LAN_HTTPD = host, enabled, new
+        if previous is not None:
+            previous.shutdown()
+            previous.server_close()
+
+
+def reload_index():
+    global PACKAGES, DEFAULT_ROOT
+    index = _paths.load_index(INDEX_DIR, runtime=True)
+    packages = {p["id"]: p for p in index["packages"]}
+    default = _paths.default_source(meta=index.get("meta", {}))
+    PACKAGES, DEFAULT_ROOT = packages, default
+    apply_library_root()
+    with AUDIO_CACHE_LOCK:
+        AUDIO_CACHE.clear()
+
+
 def main(argv=None):
-    """服务主循环；第 16 项（EXE 打包）由入口脚本以 --serve <host> <port> 调用，源码直接运行时走 __main__。"""
-    global BIND_HOST, BIND_PORT, LAN_MODE, HTTPD, PENDING_ACTION, STARTED_AT
+    """保留本机监听直至退出，局域网模式只增减受保护的第二个监听。"""
+    global BIND_HOST, BIND_PORT, LAN_MODE, HTTPD, LAN_HTTPD, STOPPING, INDEX_DIR, ACCESS
     parser = argparse.ArgumentParser(description="本地目录页与按需音频试听服务")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址；默认仅本机，传 0.0.0.0 开启局域网访问")
     parser.add_argument("--port", type=int, default=8765)
-    ns = parser.parse_args(argv)
-    BIND_HOST = ns.host
-    BIND_PORT = ns.port
-    LAN_MODE = BIND_HOST not in ("127.0.0.1", "localhost", "::1")
-    apply_library_root()
+    ns = _paths.add_arguments(parser).parse_args(argv)
+    _paths.apply_environment(ns)
+    INDEX_DIR = ns.index_dir
+    try:
+        reload_index()
+        HTTPD = bind_local(ns.port)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        parser.error("无法启动目录服务：%s" % exc)
+    BIND_HOST, BIND_PORT = HTTPD.server_address[:2]
+    LAN_MODE, STOPPING = False, False
+    ACCESS = access.Access()
+    if ns.port != BIND_PORT:
+        print("实际监听端口为 %d" % BIND_PORT)
+    try:
+        if ns.host not in ("127.0.0.1", "localhost", "::1"):
+            try:
+                switch_listener(True, None if ns.host == "0.0.0.0" else ns.host)
+            except (OSError, RuntimeError, ValueError) as exc:
+                print("局域网监听失败，继续仅本机模式：%s" % exc)
+        if not LAN_MODE:
+            write_state(False)
+        print_startup()
+        HTTPD.serve_forever(poll_interval=0.1)
+    finally:
+        with MODE_LOCK:
+            if LAN_HTTPD:
+                LAN_HTTPD.shutdown()
+                LAN_HTTPD.server_close()
+                LAN_HTTPD = None
+            HTTPD.server_close()
+            clear_state_if_self()
+
+
+def print_startup():
     print("目录页：http://127.0.0.1:%d/index/catalog.html" % BIND_PORT)
     if LAN_MODE:
-        print("局域网模式已开启：同一 Wi-Fi 下的设备可通过电脑局域网 IP 访问；用完请关闭。")
+        print("局域网模式已开启：手机请使用本机面板提供的一次性二维码；用完请关闭。")
     else:
         print("仅本机模式：只有这台电脑能访问。")
     print("音频：按需从原始 zip 读取到内存，原始目录只读")
@@ -723,51 +897,6 @@ def main(argv=None):
         print("素材库：%s%s" % (SOURCE_ROOT, "（自定义）" if ROOT_IS_CUSTOM else "（默认）"))
     else:
         print("素材库不可用：%s（可在页面服务面板或命令行 library 里设置）" % ROOT_ERROR)
-    first = True
-    while True:
-        if first:
-            first = False
-            write_state(LAN_MODE)
-        try:
-            HTTPD = ThreadingHTTPServer((BIND_HOST, BIND_PORT), Handler)
-        except OSError:
-            # 第 28 项：首次绑定失败（端口被其他程序占用）时自动向后找空闲端口，并更新状态文件；
-            # 模式切换（lan on/off）时沿用已选定的端口，不再换。
-            if not first:
-                raise
-            chosen = None
-            for cand in range(BIND_PORT + 1, min(BIND_PORT + 40, 65536)):
-                try:
-                    HTTPD = ThreadingHTTPServer((BIND_HOST, cand), Handler)
-                    chosen = cand
-                    break
-                except OSError:
-                    continue
-            if chosen is None:
-                raise
-            print("端口 %d 已被占用，自动改用端口 %d" % (BIND_PORT, chosen))
-            BIND_PORT = chosen
-            write_state(LAN_MODE)
-        try:
-            HTTPD.serve_forever()
-        finally:
-            HTTPD.server_close()
-        action = PENDING_ACTION
-        PENDING_ACTION = None
-        if action == "stop" or action is None:
-            clear_state_if_self()
-            break
-        if action == "lan_on":
-            target_lan = True
-        elif action == "lan_off":
-            target_lan = False
-        else:
-            target_lan = LAN_MODE
-        BIND_HOST = "0.0.0.0" if target_lan else "127.0.0.1"
-        LAN_MODE = target_lan
-        STARTED_AT = time.time()
-        write_state(LAN_MODE)
-        print("已切换模式：%s" % ("局域网模式" if LAN_MODE else "仅本机模式"))
 
 
 if __name__ == "__main__":
