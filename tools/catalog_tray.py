@@ -306,17 +306,9 @@ def open_url(url):
 
 def post_service(action, timeout=4.0):
     """调用页面同一套本地服务接口（/__service），随后等端口重新可用（第 28 项：用状态文件里的实际端口）。"""
-    import json
     import time
     port = svc.current_port()
-    req = urllib.request.Request(
-        "http://127.0.0.1:%d/__service" % port,
-        data=json.dumps({"action": action}).encode("utf-8"),
-        headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            json.loads(resp.read().decode("utf-8"))
-    except Exception:
+    if not svc.post_action(action, port, timeout):
         return False
     if action == "stop":
         deadline = time.time() + 4
@@ -353,7 +345,7 @@ class Tray(object):
         state = svc.read_state()
         port = svc.current_port()
         running = svc.port_open(port)
-        owned = bool(state.get("pid")) and running
+        owned = running and bool(svc.own_process(state))
         mode = state.get("mode", "local") if owned else None
         return {"running": running, "owned": owned, "mode": mode, "state": state, "port": port}
 
@@ -363,7 +355,7 @@ class Tray(object):
         if not snap["owned"]:
             return "系统铃声档案馆 · 端口 %d 被其他程序占用" % snap.get("port", svc.PORT)
         if snap["mode"] == "lan":
-            url = snap["state"].get("lan_url") or svc.lan_url(snap.get("port"))
+            url = svc.lan_url(snap.get("port"))
             return "系统铃声档案馆 · 局域网模式 · %s" % url
         return "系统铃声档案馆 · 仅本机运行（端口 %d）" % snap.get("port", svc.PORT)
 
@@ -422,7 +414,7 @@ class Tray(object):
         snap = self.snapshot()
         if snap["running"]:
             return snap["state"].get("url") or svc.local_url(snap.get("port"))
-        return "file:///" + os.path.join(svc.HERE, "index", "catalog.html").replace("\\", "/")
+        return "file:///" + os.path.join(_paths.index_dir(), "catalog.html").replace("\\", "/")
 
     def open_app(self, url):
         """在应用窗口里打开 url：首次创建窗口，已隐藏则还原并导航；窗口不可用（开关禁用/无运行时/启动失败）回退 open_url。"""
@@ -508,9 +500,6 @@ class Tray(object):
             if self.lan and snap["mode"] != "lan":
                 post_service("lan_on")
             return
-        if snap["running"]:
-            # 状态文件里的端口上是别的程序（或状态文件已过期）：让 svc.start 选空闲端口重新拉起
-            svc.clear_state()
         svc.start(lan=self.lan)
 
     # ---------- 第 22 项：素材库目录 ----------
@@ -525,8 +514,10 @@ class Tray(object):
         if not ok:
             self.refresh("素材库目录不可用：%s\n页面服务面板或右键菜单可重新设置" % err)
         initial = root if ok else ""
-        if not initial and os.path.isdir(svc.lib.DEFAULT_ROOT):
-            initial = svc.lib.DEFAULT_ROOT
+        if not initial:
+            default_root = _paths.default_source()
+            if os.path.isdir(default_root):
+                initial = default_root
         path, dlg_err = svc.lib.pick_folder(title="选择铃声素材库根目录（包含各品牌子文件夹）", initial=initial)
         if dlg_err:
             self.refresh("无法打开文件夹选择窗口：%s\n可在页面服务面板或命令行 library 里手动设置" % dlg_err)
@@ -567,13 +558,13 @@ class Tray(object):
         if cmd == ID_OPEN:
             self.open_page()
         elif cmd == ID_OPEN_LAN:
-            self.open_app(snap["state"].get("lan_url") or svc.lan_url(snap.get("port")))
+            self.open_app(svc.lan_url(snap.get("port")))
         elif cmd == ID_LAN:
             if not snap["owned"]:
-                if snap["running"]:
-                    svc.clear_state()
-                svc.start(lan=True)
-                self.refresh("局域网模式已开启：手机同 Wi-Fi 扫码或访问 " + (svc.read_state().get("lan_url") or svc.lan_url()))
+                if svc.start(lan=True):
+                    self.refresh("局域网切换失败，请检查服务日志")
+                    return
+                self.refresh("局域网模式已开启：手机同 Wi-Fi 扫码或访问 " + (svc.lan_url()))
             elif snap["mode"] == "lan":
                 if post_service("lan_off"):
                     self.refresh("已关闭局域网模式（回到仅本机）")
@@ -582,31 +573,19 @@ class Tray(object):
             else:
                 if post_service("lan_on"):
                     st = svc.read_state()
-                    self.refresh("局域网模式已开启：" + (st.get("lan_url") or svc.lan_url(st.get("port"))))
+                    self.refresh("局域网模式已开启：" + (svc.lan_url(st.get("port"))))
                 else:
                     self.refresh("切换失败，请查看服务日志")
         elif cmd == ID_RESTART:
-            if snap["owned"]:
-                post_service("restart")
-                self.refresh("服务已重启")
-            else:
-                if snap["running"]:
-                    svc.clear_state()
-                svc.stop()
-                svc.start(lan=False)
-                self.refresh()
+            ok = post_service("restart") if snap["owned"] else not (svc.stop() or svc.start(lan=False))
+            self.refresh("服务已重启" if ok else "重启失败，请查看服务日志")
         elif cmd == ID_STOP:
-            if snap["owned"]:
-                post_service("stop")
-                svc.clear_state()
-                self.refresh("本地服务已停止（托盘仍在，可随时再启动）")
-            else:
-                svc.stop()
-                self.refresh()
+            rc = svc.stop()
+            self.refresh("停止失败，请查看服务日志" if rc else "本地服务已停止（托盘仍在，可随时再启动）")
         elif cmd == ID_QR:
             self.open_qr()
         elif cmd == ID_COPY:
-            url = snap["state"].get("lan_url") or svc.lan_url(snap.get("port"))
+            url = svc.lan_url(snap.get("port"))
             if clipboard_set(url):
                 self.refresh("已复制手机访问地址：" + url)
             else:
@@ -615,6 +594,8 @@ class Tray(object):
             _, on = svc.autostart_status_text()
             svc.autostart("off" if on else "on")
             self.refresh("开机自启已%s" % ("关闭" if on else "开启（登录后托盘常驻并自动启动服务）"))
+        elif cmd in (ID_LIBRARY, ID_LIBRARY_RESET) and os.environ.get("RINGTONE_SOURCE_ROOT"):
+            self.refresh("本次启动已指定素材库，去掉 --source-root 或环境变量后重启即可修改设置。")
         elif cmd == ID_LIBRARY:
             self.do_library()
         elif cmd == ID_LIBRARY_RESET:
@@ -633,14 +614,12 @@ class Tray(object):
         elif cmd == ID_UPDATE:
             self.do_update()
         elif cmd == ID_EXIT:
-            if snap["owned"]:
-                post_service("stop")
-                svc.clear_state()
-            # 退出先移除托盘图标并清状态文件；随后主循环 PostQuitMessage 结束
+            if svc.stop():
+                self.refresh("停止失败，托盘保留，请查看服务日志")
+                return
             if self.nid is not None:
                 shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self.nid))
                 self.nid = None
-            svc.clear_tray_pid()
             user32.DestroyWindow(self.hwnd) if self.hwnd else user32.PostQuitMessage(0)
 
     # ---------- 右键菜单 ----------
@@ -679,8 +658,11 @@ class Tray(object):
         else:
             lib_label = "素材库目录：不可用（%s）" % (lib_err or "目录无效")
         user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, lib_label[:120])
-        user32.AppendMenuW(menu, MF_STRING, ID_LIBRARY, "选择素材库目录…")
-        user32.AppendMenuW(menu, (MF_STRING if lib_custom else MF_STRING | MF_GRAYED), ID_LIBRARY_RESET, "恢复默认素材库目录")
+        locked = bool(os.environ.get("RINGTONE_SOURCE_ROOT"))
+        user32.AppendMenuW(menu, MF_STRING | (MF_GRAYED if locked else 0), ID_LIBRARY,
+                           "本次启动已指定素材库" if locked else "选择素材库目录…")
+        user32.AppendMenuW(menu, MF_STRING | (MF_GRAYED if locked or not lib_custom else 0),
+                           ID_LIBRARY_RESET, "恢复默认素材库目录")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, ID_DIAG, "导出诊断报告…")
         if self._update and self._update.get("ok") and self._update.get("has_update"):
@@ -799,14 +781,25 @@ class Tray(object):
 
 
 def main():
-    lan = "--lan" in sys.argv[1:]
+    import argparse
+    parser = argparse.ArgumentParser(description="运行铃声目录托盘")
+    parser.add_argument("--lan", action="store_true")
+    args = _paths.add_arguments(parser).parse_args()
+    _paths.apply_environment(args)
+    lan = args.lan
     # 单实例：已有托盘在跑就直接退出
     mutex = kernel32.CreateMutexW(None, True, "Local\\RingtoneArchiveTray")
     if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
         print("托盘图标已在运行。")
         return 0
+    import catalog_access
     app = Tray(lan=lan)
-    return app.run()
+    state = svc.process.identity(__file__, "tray")
+    catalog_access.write_record(svc.TRAY_PID_FILE, state)
+    try:
+        return app.run()
+    finally:
+        svc._clear_record(svc.TRAY_PID_FILE, state)
 
 
 if __name__ == "__main__":
