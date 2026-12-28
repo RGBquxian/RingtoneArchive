@@ -17,10 +17,10 @@
 
 控制台行为：双击（无父控制台）时是纯 GUI 程序，不出现黑色命令行窗口；在 cmd / PowerShell 里执行时自动
 AttachConsole 附着父控制台，子命令的输出照常可见（管道/重定向场景 Windows 本身就会传入标准句柄）。
-默认动作启动失败时弹 Windows 消息框提示，并把错误写到数据目录 catalog_service.log。
+服务命令支持 --index-dir <索引目录> 和 --source-root <素材库目录>。\n默认动作启动失败时弹 Windows 消息框提示，并把错误写到数据目录 catalog_service.log。
 
 打包运行（onedir）时 sys._MEIPASS 是程序目录下的 _internal 文件夹：index/（目录页、数据、文件清单分片、
-图标、service-worker.js）与 index/embed_index.json（旧工作区 index.json 的只读拷贝，供试听按包 id 取 zip 路径）
+图标、service-worker.js）与 index/embed_index.json（由选定目录的 index.json 暂存生成，供试听按包 id 取 zip 路径）
 都在里面；状态、日志、配置、诊断报告、应用窗口记录等写用户数据目录 %LOCALAPPDATA%\\RingtoneArchive\\（第 28 项，
 见 tools/catalog_paths.py）；试听音频从素材库目录只读解压（默认 D:\\铃声音效合集，可在页面服务面板 /
 托盘菜单 / library 子命令里改成自己的目录，配置存数据目录的 library.json）。
@@ -432,6 +432,8 @@ def _parse_argv(argv):
     if not argv:
         return "default", []
     first = argv[0]
+    if first.split("=", 1)[0] in ("--index-dir", "--source-root"):
+        return "service", argv
     if first == "--serve":
         return "serve", argv[1:]
     if first == "--tray":
@@ -457,7 +459,7 @@ def main(argv=None):
         import catalog_service as _svc
         host = rest[0] if len(rest) > 0 else "127.0.0.1"
         port = int(rest[1]) if len(rest) > 1 else _svc.PORT
-        serve_catalog.main(["--host", host, "--port", str(port)])
+        serve_catalog.main(["--host", host, "--port", str(port)] + rest[2:])
         return 0
 
     if mode == "tray":
