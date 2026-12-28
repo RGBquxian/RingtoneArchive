@@ -11,9 +11,10 @@
 """
 import os, json, re, collections
 
-HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT = os.path.join(HERE, "index")
-BDIR = os.path.join(OUT, "batch")
+if __package__:
+    from ._config import paths
+else:
+    from _config import paths
 
 # 品牌归并：把长尾品牌并到可核查的批次组
 GROUPS = [
@@ -48,17 +49,19 @@ def group_of(brand):
     return "99_其他"
 
 
-def load_catalog():
+def load_catalog(OUT):
     with open(os.path.join(OUT, "catalog_data.js"), encoding="utf-8") as f:
         t = f.read()
     return json.loads(t[t.index("{"):].rstrip().rstrip(";"))
 
 
-def main():
-    cat = load_catalog()
+def main(argv=None):
+    OUT = paths.parse_paths("按所选目录的 catalog_data.js 生成核查清单", argv).index_dir
+    cat = load_catalog(OUT)
     pk = {p["id"]: p for p in cat["packages"]}
-    audit = json.load(open(os.path.join(OUT, "entry_audit.json"), encoding="utf-8"))
-    ov = json.load(open(os.path.join(HERE, "tools", "year_quality_overrides.json"), encoding="utf-8"))
+    BDIR = os.path.join(OUT, "batch")
+    audit = paths.read_json(os.path.join(OUT, "entry_audit.json"))
+    ov = paths.read_json(os.path.join(paths.SITE_ROOT, "tools", "year_quality_overrides.json"))
     sus = [it for it in audit["items"] if "suspect_bundle" in it["tags"]]
 
     buckets = collections.OrderedDict((g, []) for g, _ in GROUPS)
