@@ -29,11 +29,10 @@ import os
 import sys
 import time
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-INDEX = os.path.join(HERE, "index")
-CATALOG_DATA = os.path.join(INDEX, "catalog_data.js")
-COVERS_DIR = os.path.join(INDEX, "covers")
-MAP_FILE = os.path.join(INDEX, "covers_map.json")
+if __package__:
+    from . import catalog_paths as paths
+else:
+    import catalog_paths as paths
 
 W, H = 480, 270
 KICKER_ARCHIVE = "系统铃声档案馆"
@@ -217,8 +216,9 @@ def render_cover(title, kicker, seed):
     return img
 
 
-def load_catalog():
-    raw = open(CATALOG_DATA, encoding="utf-8").read()
+def load_catalog(CATALOG_DATA):
+    with open(CATALOG_DATA, encoding="utf-8") as fh:
+        raw = fh.read()
     i, j = raw.find("{"), raw.rfind("}")
     if i < 0 or j <= i:
         raise SystemExit("无法解析 index/catalog_data.js（先跑 python tools/build_catalog.py）")
@@ -229,16 +229,19 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="生成系统/品牌/分类原创封面（WebP，480x270）并写 index/covers_map.json")
     ap.add_argument("--force", action="store_true", help="全部重新生成（默认只补缺失的图）")
     ap.add_argument("--check", action="store_true", help="只检查依赖与输入，不写文件")
-    args = ap.parse_args(argv)
+    args = paths.add_arguments(ap).parse_args(argv)
+    CATALOG_DATA = os.path.join(args.index_dir, "catalog_data.js")
+    COVERS_DIR = os.path.join(args.index_dir, "covers")
+    MAP_FILE = os.path.join(args.index_dir, "covers_map.json")
     try:
         from PIL import Image  # noqa: F401
     except Exception as exc:
         print("缺少 Pillow：%s（pip install pillow）" % exc)
         return 1
     if not os.path.isfile(CATALOG_DATA):
-        print("缺少 index/catalog_data.js；请先运行 python tools/build_catalog.py")
+        print("缺少 %s；请先运行 python tools/build_catalog.py" % CATALOG_DATA)
         return 1
-    cat = load_catalog()
+    cat = load_catalog(CATALOG_DATA)
     pkgs = cat.get("packages") or []
     families = sorted({p.get("os_family") for p in pkgs if p.get("os_family")})
     brands = sorted({p.get("brand") for p in pkgs if p.get("brand")})
