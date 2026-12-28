@@ -32,7 +32,12 @@ import time
 import urllib.error
 import urllib.request
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if __package__:
+    from . import catalog_paths as paths
+else:
+    import catalog_paths as paths
+
+HERE = paths.SITE_ROOT
 ENTRY = os.path.join(HERE, "tools", "exe_entry.py")
 REPO_DEFAULT = "RGBquxian/RingtoneArchive"
 API_TEMPLATE = "https://api.github.com/repos/%s/releases/latest"
@@ -41,21 +46,7 @@ DEFAULT_TTL = 6 * 3600
 USER_AGENT = "RingtoneArchive-UpdateCheck"
 
 
-def _data_dir():
-    """数据目录：与 catalog_paths.DATA_DIR 一致（打包版 %LOCALAPPDATA%\\RingtoneArchive，源码工作区 .workbuddy）。"""
-    try:
-        if os.path.join(HERE, "tools") not in sys.path:
-            sys.path.insert(0, os.path.join(HERE, "tools"))
-        import catalog_paths
-        return catalog_paths.DATA_DIR
-    except Exception:
-        local = (os.environ.get("LOCALAPPDATA") or "").strip()
-        if getattr(sys, "frozen", False) and local:
-            return os.path.join(local, "RingtoneArchive")
-        return os.path.join(HERE, ".workbuddy")
-
-
-DATA_DIR = _data_dir()
+DATA_DIR = paths.DATA_DIR
 CACHE_FILE = os.path.join(DATA_DIR, CACHE_NAME)
 
 
@@ -218,7 +209,7 @@ def main(argv=None):
     ap.add_argument("cmd", nargs="?", default="check", choices=("check", "status", "cache"))
     ap.add_argument("--force", action="store_true", help="忽略缓存立即查询")
     ap.add_argument("--json", action="store_true", help="输出完整 JSON")
-    args = ap.parse_args(argv)
+    args = paths.add_arguments(ap).parse_args(argv)
     if args.cmd == "cache":
         print(json.dumps(_load_cache() or {}, ensure_ascii=False, indent=1))
         return 0
