@@ -19,6 +19,19 @@
 <style>/*__CSS__*/</style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <symbol id="nav-glyph-all" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+  <symbol id="nav-glyph-favorites" viewBox="0 0 24 24"><path d="M12 2.8 15.1 9l6.8 1-5 4.8 1.2 6.7-6.1-3.2-6.1 3.2 1.2-6.7-5-4.8 6.8-1Z"/></symbol>
+  <symbol id="nav-glyph-playlist" viewBox="0 0 24 24"><path d="M3 5h17M3 11h9M3 17h6m6-5 6 4-6 4Z"/></symbol>
+  <symbol id="nav-glyph-files" viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h4.2l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Zm0 2h18"/></symbol>
+  <symbol id="nav-glyph-overlap" viewBox="0 0 24 24"><circle cx="8.5" cy="12" r="6.5"/><circle cx="15.5" cy="12" r="6.5"/></symbol>
+  <symbol id="nav-glyph-stats" viewBox="0 0 24 24"><path d="M4 4v16h17M9 15V9m5 6V4m5 11v-4"/></symbol>
+  <symbol id="nav-glyph-random" viewBox="0 0 24 24"><rect x="3.6" y="3.6" width="16.8" height="16.8" rx="4.5" transform="rotate(15 12 12)"/><path d="M9 7h.01M12 12h.01M15 17h.01" stroke-width="2.8"/></symbol>
+  <symbol id="nav-glyph-charts" viewBox="0 0 24 24"><path d="M9 17V6l11-3v12M9 10l11-3"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15" rx="3" ry="2.5"/></symbol>
+  <symbol id="nav-glyph-quality" viewBox="0 0 24 24"><path d="M12 2.5 20 6v5.5c0 5.2-5.4 8.7-8 10-2.6-1.3-8-4.8-8-10V6Z"/><path d="m8.5 11.75 2.5 2.5 4.5-5"/></symbol>
+  <symbol id="nav-glyph-intake" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="nav-glyph-backup" viewBox="0 0 24 24"><path d="M4 8a8.7 8.7 0 1 1-.4 7M3 4v5h5m4-2v5l3 2"/></symbol>
+</defs></svg>
 <div id="now-playing" class="now-playing" hidden aria-live="polite"></div>
 <div id="player-controls" class="player-controls" hidden aria-label="播放控制"><button id="player-prev" class="ghost small" type="button" title="上一首">上一首</button><button id="player-toggle" class="primary-action small" type="button" title="播放或暂停">播放</button><button id="player-next" class="ghost small" type="button" title="下一首">下一首</button><button id="player-queue" class="ghost small queue-open" type="button" title="打开播放队列">队列</button><span id="player-time" class="player-time">00:00 / 00:00</span><input id="player-progress" class="player-progress" type="range" min="0" max="100" value="0" step="0.1" aria-label="播放进度"><button id="player-mute" class="ghost small" type="button" title="静音">音量</button><input id="player-volume" class="player-volume" type="range" min="0" max="1" value="1" step="0.05" aria-label="音量"></div>
 <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
@@ -71,17 +84,17 @@
       <div class="side-kicker">SYSTEM RINGTONE ARCHIVE</div>
       <h2 class="side-title">档案馆导航</h2>
       <nav class="archive-nav" aria-label="档案馆导航">
-        <button type="button" class="archive-nav-item on" data-nav-action="all"><span class="nav-icon">▦</span><span>全部铃声</span></button>
-        <button type="button" class="archive-nav-item" data-nav-action="favorites"><span class="nav-icon">★</span><span>收藏铃声</span></button>
-        <button type="button" class="archive-nav-item" data-nav-action="playlist"><span class="nav-icon">≡</span><span>播放队列</span></button>
-        <button type="button" class="archive-nav-item" data-nav-action="files"><span class="nav-icon">⌁</span><span>文件浏览</span></button>
-        <button type="button" class="archive-nav-item" data-nav-action="overlap"><span class="nav-icon">◇</span><span>重复与重叠</span></button>
-        <button type="button" class="archive-nav-item" data-nav-action="stats"><span class="nav-icon">▤</span><span>统计看板</span></button>
-<button type="button" class="archive-nav-item" data-nav-action="random"><span class="nav-icon">🎲</span><span>随机发现</span></button>
-<button type="button" class="archive-nav-item" data-nav-action="charts"><span class="nav-icon">♪</span><span>热门榜单</span></button>
-<button type="button" class="archive-nav-item" data-nav-action="quality"><span class="nav-icon">✓</span><span>质量标记</span></button>
-        <button type="button" class="archive-nav-item" data-nav-action="intake"><span class="nav-icon">⇪</span><span>新包入库</span></button>
-        <button type="button" class="archive-nav-item" data-nav-action="backup"><span class="nav-icon">⛨</span><span>备份与恢复</span></button>
+        <button type="button" class="archive-nav-item on" data-nav-action="all"><span class="nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-all"/></svg></span><span>全部铃声</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="favorites"><span class="nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-favorites"/></svg></span><span>收藏铃声</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="playlist"><span class="nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-playlist"/></svg></span><span>播放队列</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="files"><span class="nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-files"/></svg></span><span>文件浏览</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="overlap"><span class="nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-overlap"/></svg></span><span>重复与重叠</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="stats"><span class="nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-stats"/></svg></span><span>统计看板</span></button>
+<button type="button" class="archive-nav-item" data-nav-action="random"><span class="nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-random"/></svg></span><span>随机发现</span></button>
+<button type="button" class="archive-nav-item" data-nav-action="charts"><span class="nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-charts"/></svg></span><span>热门榜单</span></button>
+<button type="button" class="archive-nav-item" data-nav-action="quality"><span class="nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-quality"/></svg></span><span>质量标记</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="intake"><span class="nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-intake"/></svg></span><span>新包入库</span></button>
+        <button type="button" class="archive-nav-item" data-nav-action="backup"><span class="nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-backup"/></svg></span><span>备份与恢复</span></button>
       </nav>
     </section>
     <section class="side-block">
@@ -130,6 +143,21 @@
   <section class="content">
     <div id="breadcrumbs" class="breadcrumbs" aria-label="当前位置"></div>
     <section class="archive-hero" aria-label="档案馆概览">
+      <svg class="hero-wave" viewBox="0 0 800 160" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="wave-hue" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop stop-color="#55b3ff" stop-opacity="0"/><stop offset=".34" stop-color="#4096f7"/>
+            <stop offset=".63" stop-color="#59ddd8"/><stop offset="1" stop-color="#6874ed"/>
+          </linearGradient>
+          <path id="wave-crest" d="M0 90 C160 120 160 19 280 65 S458 204 578 92 S725 -3 830 41"/>
+        </defs>
+        <path d="M0 90 C160 120 160 19 280 65 S458 204 578 92 S725 -3 830 41 L830 175 H0Z" fill="url(#wave-hue)" opacity=".24"/>
+        <path d="M0 94 C215 134 232 9 369 53 S554 206 820 66 V172 H0Z" fill="url(#wave-hue)" opacity=".16"/>
+        <g fill="none" stroke="url(#wave-hue)" opacity=".5">
+          <use href="#wave-crest"/><use href="#wave-crest" y="4" opacity=".84"/><use href="#wave-crest" y="10" opacity=".68"/>
+          <use href="#wave-crest" y="18" opacity=".48"/><use href="#wave-crest" y="28" opacity=".32"/>
+        </g>
+      </svg>
       <div class="hero-copy">
         <div class="hero-kicker">LOCAL SOUND LIBRARY</div>
         <h2>系统铃声档案馆</h2>
@@ -200,22 +228,23 @@
 </main>
 
 <nav class="mobile-bottom-nav" aria-label="移动端档案馆导航">
-  <div class="mobile-nav-liquid" aria-hidden="true"></div>
-  <button type="button" class="mobile-nav-item on" data-nav-action="all" data-nav-index="0"><span class="mobile-nav-icon">▦</span><span>全部</span></button>
-  <button type="button" class="mobile-nav-item" data-nav-action="favorites" data-nav-index="1"><span class="mobile-nav-icon">★</span><span>收藏</span></button>
-  <button type="button" class="mobile-nav-item mobile-nav-main" data-nav-action="playlist" data-nav-index="2"><span class="mobile-nav-icon">≡</span><span>队列</span></button>
-  <button type="button" class="mobile-nav-item" data-nav-action="files" data-nav-index="3"><span class="mobile-nav-icon">⌁</span><span>文件</span></button>
-  <button type="button" class="mobile-nav-item" data-nav-action="overlap" data-nav-index="4"><span class="mobile-nav-icon">◇</span><span>分析</span></button>
-  <button type="button" class="mobile-nav-item" data-nav-action="stats" data-nav-index="5"><span class="mobile-nav-icon">▤</span><span>统计</span></button>
-  <button type="button" class="mobile-nav-item" data-nav-action="random" data-nav-index="6"><span class="mobile-nav-icon">🎲</span><span>随机</span></button>
-  <button type="button" class="mobile-nav-item" data-nav-action="charts" data-nav-index="7"><span class="mobile-nav-icon">♪</span><span>榜单</span></button>
-  <button type="button" class="mobile-nav-item" data-nav-action="quality" data-nav-index="8"><span class="mobile-nav-icon">✓</span><span>标记</span></button>
-  <button type="button" class="mobile-nav-item" data-nav-action="backup" data-nav-index="9"><span class="mobile-nav-icon">⛨</span><span>备份</span></button>
+  <div class="mobile-nav-liquid" aria-hidden="true"><span class="liquid-gel"></span></div>
+  <button type="button" class="mobile-nav-item on" data-nav-action="all" data-nav-index="0"><span class="mobile-nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-all"/></svg></span><span>全部</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="favorites" data-nav-index="1"><span class="mobile-nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-favorites"/></svg></span><span>收藏</span></button>
+  <button type="button" class="mobile-nav-item mobile-nav-main" data-nav-action="playlist" data-nav-index="2"><span class="mobile-nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-playlist"/></svg></span><span>队列</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="files" data-nav-index="3"><span class="mobile-nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-files"/></svg></span><span>文件</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="overlap" data-nav-index="4"><span class="mobile-nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-overlap"/></svg></span><span>分析</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="stats" data-nav-index="5"><span class="mobile-nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-stats"/></svg></span><span>统计</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="random" data-nav-index="6"><span class="mobile-nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-random"/></svg></span><span>随机</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="charts" data-nav-index="7"><span class="mobile-nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-charts"/></svg></span><span>榜单</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="quality" data-nav-index="8"><span class="mobile-nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-quality"/></svg></span><span>标记</span></button>
+  <button type="button" class="mobile-nav-item" data-nav-action="backup" data-nav-index="9"><span class="mobile-nav-icon"><svg aria-hidden="true" focusable="false"><use href="#nav-glyph-backup"/></svg></span><span>备份</span></button>
 </nav>
 
 <footer class="foot">
   <span id="foot-info"></span>
   <span>数据：旧索引 + 年份补强（research）+ 补充拆包 v2 · 生成于 __GENERATED_AT__</span>
+  <span class="foot-memory">有些铃声，是记忆的标记。</span>
 </footer>
 
 <div id="drawer-mask" class="drawer-mask"></div>
