@@ -28,9 +28,8 @@ HERE = _paths.SITE_ROOT
 DATA_ROOT = _paths.DATA_ROOT
 DATA_DIR = _paths.DATA_DIR
 
-LIBRARY_FILE = os.path.join(DATA_DIR, "library.json")
-DEFAULT_ROOT = r"D:\铃声音效合集"
-OLD_INDEX_JSON = r"C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19\index\index.json"
+LIBRARY_FILE = _paths.LIBRARY_FILE
+DEFAULT_ROOT = _paths.DEFAULT_SOURCE_ROOT
 _INDEX_SAMPLE_CACHE = {}
 
 
@@ -61,31 +60,17 @@ def normalize(path):
 
 
 def load_config():
-    """读取 library.json；不存在/损坏返回 {}。"""
-    try:
-        with open(LIBRARY_FILE, encoding="utf-8") as fh:
-            data = json.load(fh)
-        if isinstance(data, dict):
-            return data
-    except (OSError, ValueError):
-        pass
-    return {}
+    return _paths.load_library(LIBRARY_FILE)
 
 
-def configured_root(default=DEFAULT_ROOT):
-    """返回 (素材库根目录, 是否自定义)。没有有效配置时用 default（默认目录）。"""
-    root = normalize(load_config().get("source_root") or "")
-    if root:
-        return root, True
-    base = normalize(default) if default else ""
-    return (base or DEFAULT_ROOT), False
+def configured_root(default=None):
+    """返回 (生效的素材库根目录, 是否自定义)，无配置时读取所选索引的默认目录。"""
+    custom = configured_or_none()
+    return (custom, True) if custom else (normalize(default) or _paths.default_source(), False)
 
 
 def configured_or_none():
-    """只返回用户明确配置的素材库目录（没有配置返回 None）；供开发脚本（验证 / 导入 / 指纹）使用：
-    配置了就用配置覆盖索引 meta.source_root，没配置就沿用原来的默认行为。"""
-    root = normalize(load_config().get("source_root") or "")
-    return root or None
+    return _paths.source_override(library_file=LIBRARY_FILE)
 
 
 def save_root(path):
@@ -109,28 +94,20 @@ def reset_root():
 
 
 def index_samples(here=None):
-    """从索引读取全部包的相对路径（形如 360/360 F4（360OS 1）.zip），用于校验目录。
-    打包后读 _MEIPASS/index/embed_index.json；源码运行读旧工作区 index.json；结果按路径缓存。"""
-    here = here or HERE
-    candidates = [
-        os.path.join(here, "index", "embed_index.json"),
-        OLD_INDEX_JSON,
-        os.path.join(here, "index", "index.json"),
-    ]
-    for path in candidates:
-        if not path or not os.path.isfile(path):
-            continue
-        key = os.path.normcase(path)
-        cached = _INDEX_SAMPLE_CACHE.get(key)
-        if cached is not None:
-            return cached
+    """使用与服务相同的索引顺序，重建索引后按文件时间和大小刷新缓存。"""
+    for path in _paths.index_candidates(_paths.index_dir(here=here)):
         try:
-            with open(path, encoding="utf-8") as fh:
-                idx = json.load(fh)
-            paths = [p.get("path") for p in idx.get("packages", []) if isinstance(p, dict) and p.get("path")]
-            _INDEX_SAMPLE_CACHE[key] = paths
-            return paths
-        except Exception:
+            st = os.stat(path)
+            key = os.path.normcase(path)
+            stamp = (st.st_mtime_ns, st.st_size)
+            cached = _INDEX_SAMPLE_CACHE.get(key)
+            if cached and cached[0] == stamp:
+                return cached[1]
+            idx = _paths.read_json(path)
+            samples = [p["path"] for p in idx.get("packages", []) if isinstance(p, dict) and p.get("path")]
+            _INDEX_SAMPLE_CACHE[key] = stamp, samples
+            return samples
+        except (OSError, ValueError):
             continue
     return []
 
