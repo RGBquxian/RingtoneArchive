@@ -9,7 +9,7 @@
 默认 34 项检查（全部通过打印 `SMOKE OK 34/34`、退出码 0；任一失败打印 FAIL 明细、退出码 1）：
   A 参数面：exe 存在、--version、--help、未知参数 rc=2 且不误启动
   B 默认动作（RINGTONE_NO_BROWSER=1）：打印地址、起托盘+服务、状态文件/服务进程/托盘进程就绪
-  C 服务面：status、/__status、/index/catalog.html、/__audio 非法包 400、restart（托盘 PID 不变、服务仍在线）、lan on/off
+  C 服务面：status、/__status、/index/catalog.html、/__audio 未知包 404、restart（托盘 PID 不变、服务仍在线）、lan on/off
   D 停止面：stop（两行输出）、状态/托盘文件清空、进程退出、端口关闭、停止后 status（默认端口空闲时 rc=1「未运行」；被外部程序占用时提示「非本脚本记录」）
   E 其它入口：start/stop、tray/stop、--qr --text（SVG）/ 超长文本 rc=2、diag 落盘报告、autostart status/on/off
 隔离：把子进程的 LOCALAPPDATA 指到 %TEMP%\\ringtone_smoke_xxx，打包版数据目录随之落到该临时目录
@@ -32,7 +32,12 @@ import time
 import urllib.error
 import urllib.request
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if __package__:
+    from . import catalog_paths as paths
+else:
+    import catalog_paths as paths
+
+HERE = paths.SITE_ROOT
 DEFAULT_EXE = os.path.join(HERE, "dist", "RingtoneArchive", "RingtoneArchive.exe")
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "RingtoneArchiveCatalog"
@@ -186,6 +191,9 @@ def main():
     ap.add_argument("--timeout", type=float, default=90.0, help="单次调用超时秒数（默认 90）")
     ap.add_argument("--keep-temp", action="store_true", help="保留临时数据目录（排查用）")
     ap.add_argument("-v", "--verbose", action="store_true", help="打印每次调用的输出与耗时")
+    # 不指定时让被测 EXE 读取自带的运行时索引，避免误测开发目录。
+    paths.add_arguments(ap)
+    ap.set_defaults(index_dir=None)
     args = ap.parse_args()
     VERBOSE = args.verbose
     timeout = args.timeout
@@ -195,6 +203,12 @@ def main():
 
     tmp = tempfile.mkdtemp(prefix="ringtone_smoke_")
     env = build_env(tmp)
+    env.pop("RINGTONE_INDEX_DIR", None)
+    env.pop("RINGTONE_SOURCE_ROOT", None)
+    if args.index_dir:
+        env["RINGTONE_INDEX_DIR"] = args.index_dir
+    if args.source_root:
+        env["RINGTONE_SOURCE_ROOT"] = args.source_root
     # 外部程序（如开发服务）占着默认端口时，停止后 status 会报「端口被其他程序占用 / 非本脚本记录」而不是「未运行」
     default_port_busy = port_open(8765)
     data_dir = os.path.join(tmp, "RingtoneArchive")
@@ -253,7 +267,7 @@ def main():
         check("/index/catalog.html 200 且体积正常", code == 200 and len(body) > 100000, "code=%s len=%d" % (code, len(body)))
 
         code, body = http_get(base + "/__audio?p=__no_such_pkg__&d=(root)&n=x.mp3")
-        check("/__audio 非法包返回 400", code == 400, "code=%s" % code)
+        check("/__audio 未知包返回 404", code == 404, "code=%s" % code)
 
         tray_before = tray_pid()
         rc, out, err = run_exe(exe, ["restart"], env, timeout)
@@ -324,27 +338,15 @@ def main():
         check("autostart on/off 写读删 Run 项", on_ok and off_ok,
               "on rc=%s val=%r; off rc=%s val=%r" % (rc1, reg_get_run_value() if not on_ok else expect_cmd, rc2, reg_get_run_value()))
     finally:
-        # 收尾：停掉可能残留的服务/托盘（尽力而为）、还原注册表、清理临时目录
+        # 只通过验证实例身份的命令清理。失败保留现场，禁止凭临时文件里的 PID 强停。
         try:
-            subprocess.run([exe, "stop"], env=env, stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-        except Exception:
-            if os.path.isfile(state_path):
-                try:
-                    pid = read_json(state_path).get("pid")
-                    if pid and pid_alive(pid):
-                        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], check=False,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except Exception:
-                    pass
-            if os.path.isfile(tray_path):
-                try:
-                    pid = read_json(tray_path).get("pid")
-                    if pid and pid_alive(pid):
-                        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], check=False,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except Exception:
-                    pass
+            result = subprocess.run([exe, "stop"], env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            if result.returncode:
+                raise RuntimeError("stop rc=%d" % result.returncode)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            check("退出并清理测试进程", False, str(exc))
+            args.keep_temp = True
         try:
             if reg_get_run_value() != orig_run:
                 reg_set_run_value(orig_run)
