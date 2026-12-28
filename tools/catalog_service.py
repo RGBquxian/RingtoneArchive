@@ -18,7 +18,7 @@
 
 只管理本脚本启动并记录的服务进程；默认端口 8765 被其他程序占用时自动改用空闲端口（实际端口记在
 状态文件 catalog_service.json 的 port 字段，服务 / 托盘 / 页面 / 二维码统一使用它），不强制结束未知进程。
-局域网模式默认关闭；开启后同一 Wi-Fi 下的设备都能访问，用完请执行 `lan off` 或 `stop`。
+局域网模式默认关闭；开启后同一 Wi-Fi 下的设备需扫码配对，用完请执行 `lan off` 或 `stop`。
 第 28 项：打包版（onedir）的数据目录是 %LOCALAPPDATA%\\RingtoneArchive\\（源码运行仍是工作区 .workbuddy\\）。
 托盘与开机自启仅支持 Windows；开机自启写入当前用户注册表 Run（HKCU，无需管理员权限），
 卸载时执行 `autostart off` 即可恢复干净。
@@ -44,6 +44,7 @@ else:
 _TOOLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)))
 if _TOOLS_DIR not in sys.path:
     sys.path.append(_TOOLS_DIR)
+import catalog_process as process
 import catalog_paths as paths  # noqa: E402
 HERE = paths.SITE_ROOT
 DATA_ROOT = paths.DATA_ROOT
@@ -132,7 +133,16 @@ def lan_ip():
 
 
 def lan_url(port=None):
-    return "http://%s:%d/index/catalog.html" % (lan_ip(), current_port() if port is None else int(port))
+    """只从本机服务获取当前一次性地址，不生成无认证的静态链接。"""
+    from http.client import HTTPConnection
+    conn = HTTPConnection(HOST, port or current_port(), timeout=2)
+    try:
+        conn.request("GET", "/__status")
+        return json.loads(conn.getresponse().read()).get("lan_url", "")
+    except (OSError, ValueError):
+        return ""
+    finally:
+        conn.close()
 
 
 def port_open(port=None):
@@ -142,117 +152,118 @@ def port_open(port=None):
         return sock.connect_ex((HOST, current_port() if port is None else int(port))) == 0
 
 
-def read_state():
+def _record(filename):
     try:
-        with open(PID_FILE, encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
+        with open(filename, encoding="utf-8") as fh:
+            value = json.load(fh)
+        return value if isinstance(value, dict) else {}
+    except (FileNotFoundError, ValueError):
         return {}
 
 
-def write_state(proc, lan, port=None):
-    port = current_port() if port is None else int(port)
-    os.makedirs(os.path.dirname(PID_FILE), exist_ok=True)
-    state = {
-        "pid": proc.pid,
-        "url": local_url(port),
-        "mode": "lan" if lan else "local",
-        "host": LAN_HOST if lan else HOST,
-        "port": port,
-    }
-    if lan:
-        state["lan_url"] = lan_url(port)
-    with open(PID_FILE, "w", encoding="utf-8") as fh:
-        json.dump(state, fh, ensure_ascii=False, indent=2)
+def read_state():
+    return _record(PID_FILE)
 
 
-def clear_state():
+def _clear_record(filename, expected):
+    # 等待退出期间，新的实例可能已接管同一份状态文件。
+    if _record(filename) != expected:
+        return
     try:
-        os.remove(PID_FILE)
+        os.remove(filename)
     except FileNotFoundError:
         pass
 
 
-def own_process():
+def own_process(state=None):
+    state = read_state() if state is None else state
+    return state["pid"] if process.matches(state, SERVER, "service") else None
+
+
+def post_action(action, port=None, timeout=4.0, expected=None):
+    """直连本机，核对端口上的实例后才发送管理令牌。"""
+    from http.client import HTTPConnection, HTTPException
     state = read_state()
-    pid = state.get("pid")
-    if not isinstance(pid, int) or pid <= 0:
-        return None
-    return pid
-
-
-def graceful_stop_service(timeout=4.0, port=None):
-    """请服务主循环自行退出（POST /__service stop）。成功返回 True。
-    打包版（onedir）也应走这条路：被 taskkill /F 强杀时服务来不及清理状态文件/子进程。"""
-    import urllib.request
-    port = current_port() if port is None else int(port)
-    req = urllib.request.Request(
-        "http://127.0.0.1:%d/__service" % port,
-        data=json.dumps({"action": "stop"}).encode("utf-8"),
-        headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            resp.read()
-    except Exception:
+    port = port or current_port()
+    if (not state.get("token") or state.get("port") != port or not own_process(state)
+            or (expected is not None and state.get("instance_id") != expected.get("instance_id"))):
         return False
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if not port_open(port):
-            return True
-        time.sleep(0.1)
-    return not port_open(port)
+    conn = HTTPConnection(HOST, port, timeout=timeout)
+    try:
+        conn.request("GET", "/__status")
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return False
+        info = json.loads(resp.read())
+        if (not isinstance(info, dict) or info.get("instance_id") != state["instance_id"]
+                or info.get("pid") != state["pid"]):
+            return False
+        conn.request("POST", "/__service", json.dumps({"action": action}),
+                     {"Content-Type": "application/json", "X-Ringtone-Token": state["token"]})
+        result = conn.getresponse()
+        return result.status == 200 and bool(json.loads(result.read()).get("accepted"))
+    except (OSError, ValueError, HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def graceful_stop_service(state, timeout=4.0):
+    return (post_action("stop", state.get("port"), timeout, expected=state)
+            and process.wait_exit(state, SERVER, "service", timeout))
+
+
+def _stop_registered(filename, script, role, graceful, quiet=False):
+    label = "本地目录服务" if role == "service" else "托盘图标"
+    try:
+        state = _record(filename)
+        if not process.matches(state, script, role):
+            _clear_record(filename, state)
+            if not quiet:
+                print(label + ("记录失效，未终止任何进程。" if state else "未运行。"))
+            return 0
+        if not graceful(state) and process.matches(state, script, role):
+            # 仅在状态仍指向同一实例时进入强停，失败保留记录供重试。
+            if (_record(filename).get("instance_id") != state["instance_id"]
+                    or not process.force_stop(state, script, role)):
+                print(label + "强制停止失败，未清除状态。")
+                return 1
+        if process.matches(state, script, role):
+            print(label + "仍在运行，未清除状态。")
+            return 1
+        _clear_record(filename, state)
+    except OSError as exc:
+        print("%s停止失败：%s" % (label, exc))
+        return 1
+    if not quiet:
+        print(("已停止" if role == "service" else "已关闭") + label + "（PID %d）。" % state["pid"])
+    return 0
 
 
 def stop(close_tray=False):
-    """停止本地目录服务。close_tray=True 时顺带关闭托盘图标（命令行 `stop` 即“整个退出”）；
-    restart / lan 切换只停服务，不动托盘。"""
-    pid = own_process()
-    port = current_port()
-    if not pid:
-        if port_open(port):
-            print("端口 %d 已被其他程序占用；未强制结束未知进程。" % port)
-        else:
-            print("本地目录服务未运行。")
-        clear_state()
-    else:
-        try:
-            # 第 16 项（EXE 打包）：优先让对方自己退出（正常收尾才会清理 _MEI/状态），
-            # 无响应再 taskkill /F。taskkill 是异步生效的，端口要等几百毫秒才释放；
-            # 不等它释放的话，紧接着的 start/restart 会误判端口仍被占用。
-            if not graceful_stop_service(port=port):
-                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], check=False,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                deadline = time.time() + 4.0
-                while time.time() < deadline and port_open(port):
-                    time.sleep(0.1)
-        finally:
-            clear_state()
-        print("已停止本地目录服务（PID %d）。" % pid)
-    if close_tray:
-        had_tray = bool(tray_process())
-        if had_tray:
-            stop_tray(quiet=True)
-            print("已关闭托盘图标。")
-    return 0
+    rc = _stop_registered(PID_FILE, SERVER, "service", graceful_stop_service)
+    if close_tray and not rc:
+        return stop_tray()
+    return rc
 
 
 def start(lan=False):
     # 第 28 项：8765 被占或上次服务记录的端口对不上时，自动选空闲端口（服务 / 状态文件 / 托盘 / 页面统一用实际端口）
     host = LAN_HOST if lan else HOST
     port = current_port()
-    if port_open(port):
-        pid = own_process()
-        state = read_state()
-        if pid:
-            current = state.get("mode", "local")
-            print("本地目录服务已运行（PID %d，模式：%s）：%s" % (
-                pid, "局域网" if current == "lan" else "仅本机", local_url(port)))
-            if (current == "lan") != lan:
-                print("如需切换模式，请执行：%s lan %s" % (CLI, "on" if lan else "off"))
-            return 2
-    if port_open(port) or read_state():
-        # 端口被其他程序占用，或残留状态文件指向的服务已不在：重新选一个空闲端口
-        clear_state()
+    state = read_state()
+    pid = own_process(state)
+    if pid:
+        if not port_open(port):
+            print("服务实例仍在运行但端口未就绪，请先检查或停止该实例。")
+            return 1
+        current = state.get("mode", "local")
+        print("本地目录服务已运行（PID %d，模式：%s）：%s" % (
+            pid, "局域网" if current == "lan" else "仅本机", local_url(port)))
+        if (current == "lan") != lan:
+            print("如需切换模式，请执行：%s lan %s" % (CLI, "on" if lan else "off"))
+        return 2
+    _clear_record(PID_FILE, state)
     port = pick_port(host)
     if FROZEN:
         cmd = [SELF, "--serve", host, str(port)]
@@ -281,20 +292,23 @@ def start(lan=False):
                                     stdin=subprocess.DEVNULL, env=child_env())
     finally:
         log_fh.close()
-    write_state(proc, lan, port)
     # onedir 子进程无需解压；仍留足余量（机器忙时 WebView2 / 索引加载可能稍慢）
     deadline = time.time() + (15 if FROZEN else 3)
     while time.time() < deadline:
         if proc.poll() is not None:
-            clear_state()
             print("本地目录服务启动失败，退出码：%s" % proc.returncode)
             return 1
-        if port_open(port):
+        state = read_state()
+        if own_process(state) == proc.pid and state.get("token") and port_open(state["port"]):
+            port = state["port"]
             if port != PORT:
                 print("端口 %d 已被其他程序占用，已自动改用端口 %d。" % (PORT, port))
             print("本地目录服务已启动（PID %d）：%s" % (proc.pid, local_url(port)))
+            if lan and state["mode"] != "lan":
+                print("局域网监听失败，原本机服务仍可用。")
+                return 1
             if lan:
-                print("局域网模式已开启：手机连同一 Wi-Fi 后访问 %s" % lan_url(port))
+                print("局域网模式已开启，手机一次性访问地址 %s" % lan_url(port))
                 print("用完请执行：%s lan off" % CLI)
             _print_library_hint()
             return 0
@@ -327,7 +341,7 @@ def status():
         if mode != "unknown":
             print("目录页地址：%s" % (state.get("url") or local_url(port)))
         if mode == "lan":
-            print("手机访问地址：%s" % (state.get("lan_url") or lan_url(port)))
+            print("手机访问地址：%s" % (lan_url(port)))
         print("素材库目录：%s（%s，%s）" % (root, "自定义" if custom else "默认", "可用" if ok else "不可用：" + err))
         return 0
     print("服务状态：未运行。")
@@ -336,35 +350,8 @@ def status():
 
 
 def tray_process():
-    try:
-        with open(TRAY_PID_FILE, encoding="utf-8") as fh:
-            pid = json.load(fh).get("pid")
-    except (OSError, ValueError):
-        return None
-    if not isinstance(pid, int) or pid <= 0:
-        return None
-    if os.name == "nt":
-        try:
-            out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"],
-                                 capture_output=True, text=True, check=False).stdout
-            if str(pid) not in out:
-                return None
-        except OSError:
-            return None
-    return pid
-
-
-def write_tray_pid(proc):
-    os.makedirs(os.path.dirname(TRAY_PID_FILE), exist_ok=True)
-    with open(TRAY_PID_FILE, "w", encoding="utf-8") as fh:
-        json.dump({"pid": proc.pid}, fh)
-
-
-def clear_tray_pid():
-    try:
-        os.remove(TRAY_PID_FILE)
-    except FileNotFoundError:
-        pass
+    state = _record(TRAY_PID_FILE)
+    return state["pid"] if process.matches(state, TRAY, "tray") else None
 
 
 def tray_python():
@@ -407,71 +394,41 @@ def start_tray(lan=False, quiet=False):
         return 1
     finally:
         log_fh.close()
-    write_tray_pid(proc)
-    time.sleep(0.6)
-    if proc.poll() is not None:
-        clear_tray_pid()
+    deadline = time.monotonic() + (15 if FROZEN else 5)
+    while proc.poll() is None and time.monotonic() < deadline:
+        if tray_process() == proc.pid:
+            break
+        time.sleep(0.1)
+    else:
         if not quiet:
-            print("托盘启动失败（退出码 %s），请查看日志：%s" % (proc.returncode, LOG_FILE))
+            print("托盘启动失败或未登记（退出码 %s），请查看日志：%s" % (proc.returncode, LOG_FILE))
         return 1
     if not quiet:
         print("托盘图标已启动（PID %d）。右键任务栏托盘图标可切换局域网 / 重启 / 停止 / 退出。" % proc.pid)
     return 0
 
 
-def _pid_alive(pid):
-    try:
-        out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"],
-                             capture_output=True, check=False).stdout.decode("mbcs", "replace")
-    except (OSError, ValueError):
-        out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"],
-                             capture_output=True, check=False).stdout.decode("utf-8", "replace")
-    return str(pid) in out
-
-
-def close_tray_window(pid=None, timeout=8.0):
-    """请托盘窗口关闭（WM_CLOSE → WM_DESTROY 移除图标、PostQuitMessage 正常退出）。
-    单文件 exe 必须走正常退出：taskkill /F 会留下约 176 MB 的 _MEI 解压目录。成功返回 True。"""
+def close_tray_window(state, timeout=8.0):
+    """只向已核验实例自己的隐藏窗口投递 WM_CLOSE。"""
     if os.name != "nt":
         return False
-    if not pid:
-        pid = tray_process()
-    try:
-        import ctypes
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        user32.FindWindowW.restype = ctypes.c_void_p
-        user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
-        user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
-        hwnd = user32.FindWindowW("RingtoneArchiveTrayWnd", None)
-        if not hwnd:
-            return False
-        user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            if not _pid_alive(pid):
-                return True
-            time.sleep(0.1)
-    except Exception:
+    import ctypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.FindWindowW.restype = ctypes.c_void_p
+    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+    user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    hwnd = user32.FindWindowW("RingtoneArchiveTrayWnd", None)
+    owner = ctypes.c_ulong()
+    if (not hwnd or not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            or owner.value != state["pid"] or not process.matches(state, TRAY, "tray")):
         return False
-    return False
+    return (bool(user32.PostMessageW(hwnd, 0x0010, 0, 0))
+            and process.wait_exit(state, TRAY, "tray", timeout))
 
 
 def stop_tray(quiet=False):
-    pid = tray_process()
-    if not pid:
-        clear_tray_pid()
-        if not quiet:
-            print("托盘图标未运行。")
-        return 0
-    try:
-        if not close_tray_window(pid):
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], check=False,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    finally:
-        clear_tray_pid()
-    if not quiet:
-        print("已关闭托盘图标（PID %d）。" % pid)
-    return 0
+    return _stop_registered(TRAY_PID_FILE, TRAY, "tray", close_tray_window, quiet)
 
 
 def autostart_command(lan=False):
@@ -545,27 +502,15 @@ def qr_command(open_it=False):
     if os.name == "nt":
         print("提示：也可以在页面顶部状态灯面板里直接看到二维码（局域网模式）。")
     target = lan_url()
-    if not port_open():
-        print("本地服务未运行；以下二维码按当前局域网 IP 生成，服务启动并开启局域网模式后即可扫码访问。")
-    if FROZEN:
-        # 打包后模块已内置：直接调用，不必再起一个进程
-        import catalog_qr
-        try:
-            svg = catalog_qr.to_svg(catalog_qr.encode(target), title=target)
-        except ValueError:
-            print("二维码生成失败：文本过长（Byte 模式上限 120 字节）")
-            return 1
-    else:
-        child = [SELF, QRTOOL, "--text", target]
-        proc = subprocess.run(child, capture_output=True, check=False)
-        if proc.returncode != 0:
-            print("二维码生成失败：%s" % proc.stderr.decode("utf-8", "replace"))
-            return 1
-        svg = proc.stdout.decode("utf-8", "replace")
+    if not target:
+        print("请先开启局域网模式并确认本机有可用的局域网地址。")
+        return 1
+    import catalog_qr
+    svg = catalog_qr.to_svg(catalog_qr.encode(target), title="一次性访问二维码")
     if open_it:
         out = os.path.join(DATA_DIR, "lan_qr.svg")
-        with open(out, "w", encoding="utf-8") as fh:
-            fh.write(svg)
+        import catalog_access
+        catalog_access.private_write(out, svg)
         print("二维码已保存：%s" % out)
         try:
             os.startfile(out)
@@ -583,13 +528,16 @@ def library_command(value):
         root, custom = lib.configured_root()
         ok, err = lib.check_root(root)
         print("素材库目录：%s（%s）" % (root, "自定义" if custom else "默认"))
-        print("默认目录：%s" % lib.DEFAULT_ROOT)
+        print("默认目录：%s" % paths.default_source())
         if ok:
             print("目录状态：可用")
         else:
             print("目录状态：不可用 —— %s" % err)
             print("设置方法：%s library \"你的素材库路径\"" % CLI)
         return 0 if ok else 1
+    if os.environ.get("RINGTONE_SOURCE_ROOT"):
+        print("请去掉 --source-root 或 RINGTONE_SOURCE_ROOT 后再修改持久设置。")
+        return 1
     if value in ("auto", "default", "reset", "默认"):
         lib.reset_root()
         root, custom = lib.configured_root()
@@ -643,21 +591,34 @@ def main():
     parser.add_argument("switch", nargs="?", help="配合 lan / autostart 使用：on 开启，off 关闭；autostart 缺省或 status 查看状态；library 后接目录路径 / auto / status")
     parser.add_argument("--lan", action="store_true", help="以局域网模式启动（等价于 lan on）")
     parser.add_argument("--open", action="store_true", help="配合 qr：保存并打开生成的二维码 SVG；配合 diag：导出后用默认程序打开报告")
+    paths.add_arguments(parser)
+    parser.set_defaults(index_dir=None)
     args = parser.parse_args()
+    # 后续命令通常不再传目录，查询、切换模式和重启都沿用当前会话的目录。
+    if args.action in ("status", "restart", "lan", "library", "diag", "tray"):
+        state = read_state()
+        if own_process(state) and port_open():
+            if not args.index_dir and not os.environ.get("RINGTONE_INDEX_DIR"):
+                args.index_dir = state.get("index_dir")
+            if not args.source_root and not os.environ.get("RINGTONE_SOURCE_ROOT"):
+                args.source_root = state.get("source_override")
+    paths.apply_environment(args)
     if args.action == "start":
         return start(lan=args.lan)
     if args.action == "stop":
         return stop(close_tray=True)
     if args.action == "restart":
-        stop()
-        return start(lan=args.lan)
+        return stop() or start(lan=args.lan)
     if args.action == "lan":
-        if args.switch == "on":
-            stop()
-            return start(lan=True)
-        if args.switch == "off":
-            stop()
-            return start(lan=False)
+        if args.switch in ("on", "off"):
+            if not own_process() or not port_open():
+                return start(lan=args.switch == "on")
+            if not post_action("lan_" + args.switch):
+                print("切换失败，请检查服务状态与日志。")
+                return 1
+            print("局域网模式已开启，手机一次性访问地址 %s" % lan_url()
+                  if args.switch == "on" else "局域网模式已关闭，仅本机可访问。")
+            return 0
         if args.switch == "status":
             print("switch 参数 status 仅用于 autostart；lan 请用 on / off。")
             return 2
