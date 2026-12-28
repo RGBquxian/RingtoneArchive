@@ -18,7 +18,6 @@ import ctypes
 import datetime
 import json
 import os
-import shutil
 import sys
 import time
 import urllib.request
@@ -206,31 +205,10 @@ def _browser_lines():
 
 
 def _detect_ffmpeg():
-    """与 serve_catalog.find_ffmpeg 同一优先级：RINGTONE_FFMPEG → PATH → 可选组件目录（第 30 项）→ imageio_ffmpeg。
-    返回 (路径或 None, 来源 / 禁用说明)。"""
-    env = (os.environ.get("RINGTONE_FFMPEG") or "").strip()
-    if env.lower() in ("0", "off", "none"):
-        return None, "RINGTONE_FFMPEG=%s（已禁用）" % env
-    if env and os.path.isfile(env):
-        return env, "环境变量 RINGTONE_FFMPEG"
-    found = shutil.which("ffmpeg")
-    if found:
-        return found, "PATH"
-    try:
-        import catalog_paths as _cp
-        opt = _cp.find_optional_ffmpeg()
-        if opt:
-            return opt, "可选组件目录"
-    except Exception:
-        pass
-    try:
-        import imageio_ffmpeg
-        exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if exe and os.path.isfile(exe):
-            return exe, "imageio_ffmpeg"
-    except Exception:
-        pass
-    return None, ""
+    """与服务共用收据、摘要验证及手动安装偏好。"""
+    import catalog_ffmpeg
+    filename, source = catalog_ffmpeg.detect()
+    return filename or None, source
 
 
 def _synth_info():
@@ -245,7 +223,7 @@ def _synth_info():
 
 def _load_catalog_data():
     """读 index/catalog_data.js（window.CATALOG = {...};）解析为 dict；失败返回 None。"""
-    path = os.path.join(HERE, "index", "catalog_data.js")
+    path = os.path.join(_paths.index_dir(), "catalog_data.js")
     try:
         with open(path, encoding="utf-8") as fh:
             txt = fh.read()
@@ -297,7 +275,7 @@ def gather():
     port = svc.current_port() if svc is not None else 8765
     info["port"] = port
     state = svc.read_state() if svc is not None else {}
-    info["state"] = state or {}
+    info["state"] = {k: v for k, v in (state or {}).items() if k not in ("token", "lan_url", "instance_id")}
     listening = bool(svc.port_open(port)) if svc is not None else False
     info["listening"] = listening
     info["owned"] = bool((state or {}).get("pid")) and listening
@@ -317,6 +295,8 @@ def gather():
     info["meta"] = (data or {}).get("meta") or {}
     info["gen_at"] = (data or {}).get("generated_at") or ""
     status_data, status_err = _fetch_status(port)
+    if isinstance(status_data, dict):
+        status_data.pop("lan_url", None)
     info["status_data"], info["status_err"] = status_data, status_err
     return info
 
@@ -406,10 +386,11 @@ def build_report(info=None):
     # ---------- 4. 素材库目录 ----------
     add("-------------------- 4. 素材库目录（试听来源） --------------------")
     add("当前目录：%s" % info["root"])
-    add("来源：%s" % ("自定义（library.json）" if info["root_custom"] else "默认（索引 meta.source_root）"))
+    add("来源：%s" % ("自定义（启动参数、环境变量或 library.json）" if info["root_custom"] else "默认（索引 meta.source_root）"))
     add("目录状态：%s" % ("可用" if info["root_ok"] else "不可用 —— " + info["root_err"]))
     add("library.json：%s（%s）" % ("存在" if os.path.isfile(lib.LIBRARY_FILE) else "不存在", lib.LIBRARY_FILE))
-    add("默认目录：%s（%s）" % (lib.DEFAULT_ROOT, "存在" if os.path.isdir(lib.DEFAULT_ROOT) else "不存在"))
+    default_root = _paths.default_source()
+    add("默认目录：%s（%s）" % (default_root, "存在" if os.path.isdir(default_root) else "不存在"))
     add("")
 
     # ---------- 5. 试听能力 ----------
@@ -440,14 +421,14 @@ def build_report(info=None):
             st.get("year_min", "?"), st.get("year_max", "?"), st.get("with_hint", "?"), st.get("no_hint", "?")))
     else:
         add("（无法读取 index/catalog_data.js）")
-    files_dir = os.path.join(HERE, "index", "files")
+    files_dir = os.path.join(_paths.index_dir(), "files")
     try:
         parts = len([n for n in os.listdir(files_dir) if n.endswith(".js")])
     except OSError:
         parts = 0
     add("文件清单分片：%d 个（index/files/）" % parts)
     for name in ("catalog.html", "catalog_data.js", "service-worker.js", "manifest.json"):
-        p = os.path.join(HERE, "index", name)
+        p = os.path.join(_paths.index_dir(), name)
         add("%s：%s" % (name, _fmt_bytes(os.path.getsize(p)) if os.path.isfile(p) else "缺失"))
     add("")
 
