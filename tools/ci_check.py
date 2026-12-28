@@ -2,8 +2,9 @@
 """仓库自检（CI 与本地共用，纯标准库）：Python 编译（语法告警视为错误）、JSON 有效性、必需文件。
 
 用法：python tools/ci_check.py
-说明：完整的 build_catalog / validate_catalog / smoke_exe 需要本机合集与生成好的 index/，不在 CI 范围。
+说明：CI 另用 unittest 生成临时 ZIP，运行构建、校验和服务。此处仅做静态自检。
 """
+import argparse
 import json
 import os
 import py_compile
@@ -11,16 +12,23 @@ import sys
 import tempfile
 import warnings
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if __package__:
+    from . import catalog_paths as paths
+else:
+    import catalog_paths as paths
+
+ROOT = paths.SITE_ROOT
 
 REQUIRED = [
     "README.md", "LICENSE", "NOTICE.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
     "templates/catalog_template.html", "templates/catalog.css", "templates/catalog.js",
     "tools/ci_check.py", "tools/exe_entry.py", "tools/serve_catalog.py", "tools/build_catalog.py",
-    "tools/validate_catalog.py", "tools/smoke_exe.py", "tools/catalog_update.py",
-    "tools/installer.iss", "tools/inno/ChineseSimplified.isl",
+    "tools/build_index.py", "tools/catalog_access.py", "tools/catalog_audio.py", "tools/catalog_process.py", "tools/catalog_paths.py", "tools/legacy/_config.py",
+    "tests/fixtures/mini_catalog.py", "tests/test_portability.py",
+    "tools/validate_catalog.py", "tools/smoke_exe.py", "tools/catalog_update.py", "tools/catalog_ffmpeg.py",
+    "tools/release_guard.py", "tools/installer.iss", "tools/inno/ChineseSimplified.isl",
     ".github/workflows/ci.yml",
-]
+] + ["templates/pwa/" + name for name in paths.STATIC_FILES]
 
 # 模板占位符：模板必须包含，build_catalog.py 必须替换（两边一致，防止改名漏改）
 TEMPLATE_PLACEHOLDERS = ["/*__CSS__*/", "/*__JS__*/", "__GENERATED_AT__"]
@@ -45,7 +53,10 @@ def check_templates_sync(errors):
             errors.append("templates/catalog.css 花括号不配对: { %d / } %d" % (css.count("{"), css.count("}")))
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="仅检查项目源码，不依赖素材库和预生成索引")
+    paths.add_arguments(parser)
+    parser.parse_args(argv)
     errors = []
     py_files = []
     for r, ds, fs in os.walk(os.path.join(ROOT, "tools")):
