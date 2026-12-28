@@ -1,18 +1,18 @@
 ﻿; -*- coding: utf-8 -*-
 ; 第 29 项（Inno Setup 安装包）：系统铃声档案馆 安装向导脚本。
-; 由 tools/build_installer.py 调用 ISCC.exe 编译（也可手工：ISCC.exe tools\installer.iss）。
+; 由 tools/build_installer.py 调用 ISCC.exe 编译，由该脚本提供核验过的文件清单。
 ;
 ; 设计：
 ;   - 简体中文向导（tools/inno/ChineseSimplified.isl，UTF-8 带 BOM）；WizardStyle=modern。
 ;   - 按用户安装（PrivilegesRequired=lowest）：默认装到 {autopf}\RingtoneArchive
 ;     = %LOCALAPPDATA%\Programs\RingtoneArchive，不需要管理员权限；卸载项写在 HKCU。
-;   - 装 dist\RingtoneArchive\ 整个目录（RingtoneArchive.exe + _internal\）；程序自身只读，
+;   - 只安装 dist\RingtoneArchive\ 中通过审核的文件（RingtoneArchive.exe + _internal\）；程序自身只读，
 ;     数据写在 %LOCALAPPDATA%\RingtoneArchive\（见 tools/catalog_paths.py），所以升级/卸载不动数据。
 ;   - 任务：desktopicon（桌面快捷方式，默认勾选）、autostart（开机自启，默认不勾；写 HKCU Run
 ;     "RingtoneArchiveCatalog" = "<安装目录>\RingtoneArchive.exe" --tray，与程序内 autostart on 一致）。
 ;   - 开始菜单：系统铃声档案馆 / 卸载 系统铃声档案馆；控制面板卸载项（Inno 自动写 HKCU Uninstall）。
 ;   - 升级/重装：PrepareToInstall 读旧 InstallLocation（或目标目录）→ 执行旧程序 "stop"（优雅停服务+托盘+窗口）
-;     → taskkill /F /T /IM RingtoneArchive.exe 兜底。不用 Restart Manager（CloseApplications=no）：
+;     → 失败时停止安装，请用户退出后重试。不用 Restart Manager（CloseApplications=no）：
 ;     本程序是托盘 + 应用窗口 + 服务子进程结构，RM 关不掉会弹「无法自动关闭所有应用程序」。
 ;   - 卸载：InitializeUninstall 先停程序；非静默时询问「是否同时删除个人数据（%LOCALAPPDATA%\RingtoneArchive）」，
 ;     默认「否=保留」；静默卸载默认保留（/DELETEUSERDATA 或环境变量 RINGTONE_UNINSTALL_DELETE_DATA=1 才删除）；
@@ -88,7 +88,11 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Name: "autostart"; Description: "开机自动启动（登录后托盘常驻，可随时在程序里关闭）"; GroupDescription: "启动："; Flags: unchecked
 
 [Files]
-Source: "{#AppSrcDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifndef AppFileList
+  #error "Use tools/build_installer.py to supply the verified file list"
+#else
+  #include AppFileList
+#endif
 
 [Icons]
 Name: "{group}\系统铃声档案馆"; Filename: "{app}\RingtoneArchive.exe"; WorkingDir: "{app}"; Comment: "系统铃声档案馆 {#AppVersion}"
@@ -127,20 +131,17 @@ begin
   Result := RemoveBackslashUnlessRoot(Result);
 end;
 
-procedure StopAppIn(Dir: String);
+function StopAppIn(Dir: String): Boolean;
 var
   Exe: String;
   ResultCode: Integer;
 begin
-  if Dir = '' then
-    Exit;
+  Result := True;
+  if Dir = '' then Exit;
   Exe := AddBackslash(Dir) + AppExeName;
-  if FileExists(Exe) then
-    // 先优雅退出：停服务 + 关托盘/应用窗口 + 清状态文件（命令约 1-2 秒返回）
-    Exec(Exe, 'stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  // 兜底：强杀同名残留进程（--serve 子进程等）；没有进程时 taskkill 返回 128，忽略
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM ' + AppExeName, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(500);
+  if not FileExists(Exe) then Exit;
+  Result := Exec(Exe, 'stop', Dir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if Result then Result := ResultCode = 0;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -150,14 +151,11 @@ begin
   Result := '';
   NewDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   OldDir := GetOldInstallDir();
-  // 升级/重装：旧安装目录（或目标目录）里有正在运行的本程序时，先执行 "RingtoneArchive.exe stop"
-  // （停服务 + 关托盘/窗口 + 清状态文件，约 1–2 秒），再 taskkill 兜底。
-  // 必须在这里停：本程序是「托盘 + 应用窗口」多进程 + 子进程结构，Restart Manager 的 CloseApplications
-  // 关不掉（会弹「无法自动关闭所有应用程序」），所以 [Setup] 里 CloseApplications=no。
-  if OldDir <> '' then
-    StopAppIn(OldDir);
-  if CompareText(OldDir, NewDir) <> 0 then
-    StopAppIn(NewDir);
+  if not StopAppIn(OldDir) then
+    Result := '旧版停止失败，请退出正在运行的服务和托盘后重试。'
+  else if CompareText(OldDir, NewDir) <> 0 then
+    if not StopAppIn(NewDir) then
+      Result := '目标目录中的程序停止失败，请退出后重试。';
 end;
 
 function HasParam(const P: String): Boolean;
@@ -175,18 +173,16 @@ end;
 
 function InitializeUninstall(): Boolean;
 var
-  ResultCode: Integer;
-  Exe: String;
   Env: String;
 begin
-  Result := True;
   DeleteUserData := False;
-  // 卸载前先停掉正在运行的程序（否则文件被占用、删不掉）
-  Exe := ExpandConstant('{app}\' + AppExeName);
-  if FileExists(Exe) then
-    Exec(Exe, 'stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM ' + AppExeName, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(500);
+  Result := StopAppIn(ExpandConstant('{app}'));
+  if not Result then
+  begin
+    if not UninstallSilent() then
+      MsgBox('程序停止失败，请退出服务和托盘后重新卸载。', mbError, MB_OK);
+    Exit;
+  end;
   if UninstallSilent() then
   begin
     // 静默卸载默认保留个人数据；/DELETEUSERDATA 或环境变量 RINGTONE_UNINSTALL_DELETE_DATA=1 时一并删除
