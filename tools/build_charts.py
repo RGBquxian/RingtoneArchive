@@ -2,8 +2,8 @@
 r"""第 39 项：热门铃声榜数据生成器（P0，2026-12-25）。
 
 输入（只读）：
-  C:/Users/Lenovo/WorkBuddy/2026-12-21-16-35-19/index/index.json
-  C:/Users/Lenovo/WorkBuddy/2026-12-21-16-35-19/index/files.jsonl
+  <索引目录>/index.json
+  <索引目录>/files.jsonl
   tools/charts_seed.json             人工策展种子（标准名 / 别名 / 版本引用 / 编辑热度 / 依据）
 输出：
   index/charts.json                  榜单数据；build_catalog.py 会合并进 catalog_data.js 的 charts 字段
@@ -29,9 +29,13 @@ import os
 import re
 import sys
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OLD = r"C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19\index"
-OUT = os.path.join(HERE, "index")
+import argparse
+if __package__:
+    from . import catalog_paths as paths
+else:
+    import catalog_paths as paths
+
+HERE = paths.SITE_ROOT
 SEED = os.path.join(HERE, "tools", "charts_seed.json")
 
 COVERAGE_CAP = 40
@@ -49,12 +53,12 @@ def half_up(x):
     return int(math.floor(x + 0.5))
 
 
-def load_index():
-    with open(os.path.join(OLD, "index.json"), encoding="utf-8") as f:
+def load_index(directory):
+    with open(os.path.join(directory, "index.json"), encoding="utf-8") as f:
         idx = json.load(f)
     pkgs = {p["id"]: p for p in idx["packages"]}
     rows_by_pkg = collections.defaultdict(list)
-    with open(os.path.join(OLD, "files.jsonl"), encoding="utf-8") as f:
+    with open(os.path.join(directory, "files.jsonl"), encoding="utf-8") as f:
         for line in f:
             if line.strip():
                 r = json.loads(line)
@@ -87,8 +91,12 @@ def pick_row(rows, file_name, sub=None, dir_name=None):
 
 
 def main():
-    check_only = "--check" in sys.argv[1:]
-    idx, pkgs, rows_by_pkg = load_index()
+    parser = paths.add_arguments(argparse.ArgumentParser(description="从索引生成或检查热门榜单"))
+    parser.add_argument("--check", action="store_true", help="只校验引用")
+    args = parser.parse_args()
+    OUT = args.index_dir
+    check_only = args.check
+    idx, pkgs, rows_by_pkg = load_index(OUT)
     with open(SEED, encoding="utf-8") as f:
         seed = json.load(f)
 
