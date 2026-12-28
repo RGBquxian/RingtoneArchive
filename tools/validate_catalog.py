@@ -1,46 +1,31 @@
 # -*- coding: utf-8 -*-
 """Validate generated catalog/index consistency and representative audio files."""
+import io
 import json
 import os
 import sys
 import zipfile
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-INDEX = os.path.join(HERE, "index")
-OLD = r"C:\Users\Lenovo\WorkBuddy\2026-12-21-16-35-19\index"
+if __package__:
+    from . import catalog_paths as paths
+else:
+    import catalog_paths as paths
 
 
-def load_index():
-    """Load the read-only source index used by build_catalog.py.
-
-    The current workspace stores generated catalog artifacts, while the
-    authoritative index.json/files.jsonl remain in the legacy read-only
-    workspace. Keep a local fallback for projects that copy those files in.
-    """
-    candidates = [os.path.join(INDEX, "index.json"), os.path.join(OLD, "index.json")]
-    for path in candidates:
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as fh:
-                return json.load(fh), os.path.dirname(path)
-    raise FileNotFoundError("未找到 index.json；已检查: %s" % ", ".join(candidates))
-
-
-def main():
+def main(argv=None):
+    args = paths.parse_paths("校验目录文件、分片与前 20 个 ZIP", argv, staging=True)
+    INDEX = args.index_dir
     errors = []
-    idx, source_index_dir = load_index()
+    idx = paths.load_index(INDEX)
     packages = {p["id"]: p for p in idx.get("packages", [])}
     if len(packages) != len(idx.get("packages", [])):
         errors.append("存在重复 package id")
-    files_path = os.path.join(source_index_dir, "files.jsonl")
+    files_path = os.path.join(INDEX, "files.jsonl")
     if not os.path.isfile(files_path):
-        errors.append("文件索引缺失: %s" % files_path)
+        errors.append("文件索引缺失: " + files_path)
     count = 0
     by_pkg = {}
-    if os.path.isfile(files_path):
-        fh = open(files_path, encoding="utf-8")
-    else:
-        fh = []
-    with fh:
+    with (open(files_path, encoding="utf-8") if os.path.isfile(files_path) else io.StringIO()) as fh:
         for line in fh:
             if not line.strip():
                 continue
@@ -58,17 +43,20 @@ def main():
     missing_parts = [pid for pid in by_pkg if not os.path.isfile(os.path.join(INDEX, "files", pid + ".js"))]
     if missing_parts:
         errors.append("缺少文件分片: %s" % ",".join(missing_parts[:5]))
-    root = idx.get("meta", {}).get("source_root", r"D:\铃声音效合集")
-    # 第 22 项（素材库路径可配置）：用户在 library.json 里设置了素材库目录时以它为准，没配置沿用索引默认
-    try:
-        sys.path.insert(0, os.path.join(HERE, "tools"))
-        import catalog_library
-        root = catalog_library.configured_or_none() or root
-    except Exception:
-        pass
+    root = paths.source_root(args.source_root, directory=INDEX, meta=idx.get("meta", {}))
     checked = 0
-    for pid, p in list(packages.items())[:20]:
-        path = os.path.join(root, p["path"])
+    sample = dict(list(packages.items())[:20])
+    if args.staged_package:
+        targets = [(pid, p) for pid, p in packages.items()
+                   if paths.package_file(root, p["path"], args.staged_package) == args.staged_package[1]]
+        if len(targets) != 1:
+            errors.append("候选包未唯一登记")
+        for pid, p in targets:
+            if by_pkg.get(pid, 0) != p["audio_count"] or not by_pkg.get(pid):
+                errors.append("候选包音频数不一致或为空")
+            sample[pid] = p
+    for pid, p in sample.items():
+        path = paths.package_file(root, p["path"], args.staged_package)
         if not os.path.isfile(path):
             errors.append("源 zip 不存在: %s" % path)
             continue
