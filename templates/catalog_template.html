@@ -67,6 +67,7 @@
     <input id="q" type="search" placeholder="搜索包名、品牌、系统或路径" autocomplete="off" aria-label="搜索" aria-controls="search-suggestions" aria-expanded="false">
     <div id="search-suggestions" class="search-suggestions" role="listbox" hidden></div>
     <kbd>/</kbd>
+    <button id="q-file-mode" class="search-mode-toggle" type="button" aria-pressed="false" title="按包内文件名搜索（首次使用按需加载可选索引）">文件名</button>
     <button id="q-submit" class="primary-action" type="button" title="执行搜索">搜索</button>
     <button id="q-clear" class="ghost" title="清空">清空</button>
   </div>
@@ -186,6 +187,7 @@
         <button id="playlist-view" class="ghost small" type="button">播放队列</button>
         <button id="export-view" class="ghost small" type="button">导出 CSV</button>
         <button id="export-md" class="ghost small" type="button">导出 Markdown</button>
+        <button id="export-file-hits" class="ghost small" type="button" hidden title="导出当前筛选范围内所有页的命中文件（包号、包名、品牌、文件名）">导出命中文件 CSV</button>
         <button id="save-filter" class="ghost small" type="button">保存筛选</button>
         <button id="print-view" class="ghost small" type="button">打印</button>
         <div class="view-switch" role="group" aria-label="条目视图"><button id="card-view" class="ghost small on" type="button" aria-pressed="true">卡片</button><button id="list-view" class="ghost small" type="button" aria-pressed="false">列表</button></div>

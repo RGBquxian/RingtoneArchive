@@ -25,8 +25,9 @@ import posixpath
 import sys
 
 if __package__:
-    from . import catalog_references, catalog_paths as paths, pwa_assets
+    from . import build_name_index, catalog_references, catalog_paths as paths, pwa_assets
 else:
+    import build_name_index
     import catalog_paths as paths
     import catalog_references
     import pwa_assets
@@ -364,7 +365,7 @@ def build_dup_migration(idx, source_root, args):
 
 
 def assemble_data(idx, source_root, pkgs, subs, files_by_pkg, overlap_pairs, supp,
-                  charts, covers, stats, brand_order, research, report, dup_migration):
+                  charts, covers, stats, brand_order, research, report, dup_migration, name_index_meta):
     """按既有字段顺序组装 window.CATALOG 数据对象。"""
     return {
         "generated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
@@ -398,6 +399,7 @@ def assemble_data(idx, source_root, pkgs, subs, files_by_pkg, overlap_pairs, sup
         "packages": pkgs,
         "subpackages": subs,
         "file_index": {"dir": "files", "packages": len(files_by_pkg), "count": sum(len(v) for v in files_by_pkg.values())},
+        "name_index": name_index_meta,
         "dup_groups": idx.get("dup_groups", []),
         "overlap_pairs": overlap_pairs,
         "dup_migration": dup_migration,
@@ -423,12 +425,18 @@ def main(argv=None):
     tpl_dir = os.path.join(HERE, "templates")
     charts, covers = catalog_references.load(
         OUT, packages, lambda pid: files_by_pkg.get(pid, ()), staged=bool(args.staged_package))
+    # 可选全库文件名索引随目录一起生成；使用与最终分片相同的归属结果。
+    name_payload = build_name_index.build_from_rows(files_by_pkg)
+    name_index = build_name_index.render(name_payload)
+    name_index_meta = build_name_index.describe(name_payload, name_index)
+    pwa_assets.write_if_changed(Path(OUT) / "name_index.js", name_index)
     pwa = pwa_assets.plan(OUT, tpl_dir)
     shards = write_shards(OUT, files_by_pkg)
     stats, brand_order = compute_stats(pkgs, subs)
     dup_migration = build_dup_migration(idx, source_root, args)
     data = assemble_data(idx, source_root, pkgs, subs, files_by_pkg, overlap_pairs, supp,
-                         charts, covers, stats, brand_order, research, report, dup_migration)
+                         charts, covers, stats, brand_order, research, report, dup_migration,
+                         name_index_meta)
     version = pwa_assets.publish(OUT, tpl_dir, data, shards, pwa)
 
     print(json.dumps({

@@ -120,7 +120,7 @@ def stage_site(directory, destination, source_root=None, *, public=False):
     guard.check_source(directory, skip_legacy=True)
     replacements = release_build.public_site(directory) if public else {}
     os.makedirs(destination, exist_ok=True)
-    assets = list(paths.SITE_FILES)
+    assets = list(paths.SITE_FILES) + list(paths.OPTIONAL_SITE_FILES)
     for folder in paths.SITE_SUBDIRS:
         source = os.path.join(directory, folder)
         if os.path.isdir(source):

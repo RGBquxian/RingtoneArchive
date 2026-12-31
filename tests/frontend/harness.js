@@ -54,10 +54,10 @@ function load(hash = '', options = {}) {
   script.runInNewContext({
     module: moduleObj,
     window, localStorage, location, fetch: options.fetch, URLSearchParams, Blob, setTimeout, clearTimeout() {},
-    navigator: {}, document: {getElementById: element,
+    navigator: options.navigator || {}, document: {getElementById: element,
       querySelector: selector => selector === '#audio-player' ? options.audio : null,
       createElement: tag => tag === 'script' ? {remove() {}} : element(tag),
-      head: {appendChild: options.onScript}, body: {appendChild() {}, removeChild() {}}},
+      head: {appendChild: script => (options.onScript ? options.onScript(script, window) : undefined)}, body: {appendChild() {}, removeChild() {}}},
     URL: {
       createObjectURL(blob) { downloads.push(blob); return 'blob:unit-test'; },
       revokeObjectURL() {}

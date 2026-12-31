@@ -185,12 +185,14 @@ def runtime_options():
 STATIC_FILES = ("manifest.json", "service-worker.js", "icon.svg", "icon-192.png",
                 "icon-512.png", "icon-maskable-512.png")
 SITE_FILES = ("catalog.html", "catalog_data.js", "charts.json") + STATIC_FILES
+# 可选生成资源：存在时随站点发布并参与离线摘要，不强制旧目录具备。
+OPTIONAL_SITE_FILES = ("name_index.js",)
 SITE_SUBDIRS = {"files": ".js", "covers": ".webp"}
 
 
 def is_site_asset(relative):
     """只接受生成器的名称格式。子目录里任意的脚本、日志和隐藏文件一律不公开。"""
-    return (relative in SITE_FILES or
+    return (relative in SITE_FILES or relative in OPTIONAL_SITE_FILES or
             re.fullmatch(r"files/p[0-9]{4,}\.js", relative) is not None or
             re.fullmatch(r"covers/(brand|family|kind)-[a-z0-9]+(?:-[a-z0-9]+)*\.webp", relative) is not None)
 

@@ -15,6 +15,8 @@ else:
 
 WORKER = "service-worker.js"
 RECEIPT = "pwa_managed.json"
+# 目录生成器产出的可选静态资源：存在时纳入受管缓存与 Worker 摘要。
+EXTRA_MANAGED = ("name_index.js",)
 # 首次迁移仅识别随附 v11 脚本，旧目录中的定制 Worker 不自动接管。
 LEGACY_WORKER = "86f909233d2e912aa6b1bb295e739d8a8dbb030593bf3e9b034fd463e63b4099"
 
@@ -56,6 +58,12 @@ def plan(directory, templates):
                 files[name] = actual
                 continue
         files[name] = template
+    for name in EXTRA_MANAGED:
+        target = folder / name
+        if target.is_file():
+            content = target.read_bytes()
+            observed[name] = integrity(content)
+            files[name] = content
     if custom:
         print("PWA 定制文件与模板不同，保留原件：" + ", ".join(custom), file=sys.stderr)
     return Plan(files, custom, observed)
@@ -166,6 +174,9 @@ def verify(folder, data, expected):
         raise ValueError("PWA 收据无效")
     if WORKER not in managed:
         return
+    declared = data.get("name_index") if isinstance(data.get("name_index"), dict) else None
+    if declared and "name_index.js" not in managed:
+        raise ValueError("PWA 收据未登记文件名索引，请重新构建")
     script = (folder / WORKER).read_text(encoding="utf-8")
     if (f'const VERSION = "{version}";' not in script or
             managed[WORKER] != [_digest(folder / WORKER)]):
@@ -174,6 +185,17 @@ def verify(folder, data, expected):
     digests = json.loads(literal)
     for name in ("catalog.html", "catalog_data.js", *paths.STATIC_FILES):
         if name != WORKER and (name not in digests or digests[name] != _digest(folder / name)):
+            raise ValueError("离线资源与目录不一致，请重新构建：" + name)
+    for name in EXTRA_MANAGED:
+        target = folder / name
+        if declared and name == "name_index.js":
+            if not target.is_file():
+                raise ValueError("目录声明了文件名索引但文件缺失：" + name)
+            if _digest(target) != declared.get("integrity"):
+                raise ValueError("文件名索引摘要与目录数据不一致：" + name)
+            if declared.get("rows") != (data.get("file_index") or {}).get("count"):
+                raise ValueError("文件名索引行数与文件清单不一致：" + name)
+        if target.exists() and (name not in digests or digests[name] != _digest(target)):
             raise ValueError("离线资源与目录不一致，请重新构建：" + name)
     for pid, digest in parts.items():
         if digests.get("files/" + pid + ".js") != digest:

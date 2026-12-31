@@ -12,7 +12,7 @@ const COVER = /^covers\/(?:brand|family|kind)-[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/;
 
 function keyFor(name) {
   const url = new URL(name, SCOPE);
-  if (name === "catalog_data.js" || SHARD.test(name)) url.searchParams.set("v", VERSION);
+  if (name === "catalog_data.js" || name === "name_index.js" || SHARD.test(name)) url.searchParams.set("v", VERSION);
   return url.href;
 }
 
@@ -95,7 +95,7 @@ self.addEventListener("fetch", event => {
     event.respondWith(asset("catalog.html"));
     return;
   }
-  if (name === "catalog_data.js" || SHARD.test(name)) {
+  if (name === "catalog_data.js" || name === "name_index.js" || SHARD.test(name)) {
     if (url.searchParams.get("v") !== VERSION) {
       event.respondWith(Promise.resolve(unavailable(409)));
       return;

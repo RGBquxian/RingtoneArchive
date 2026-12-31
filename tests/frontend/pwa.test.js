@@ -61,7 +61,7 @@ function site() {
   };
   function load(version) {
     const handlers = {};
-    const names = [...shell, shard, 'files/p0065.js'];
+    const names = [...shell, shard, 'files/p0065.js', 'name_index.js'];
     const digests = Object.fromEntries(names.map(name => [name, sha(body(name, version))]));
     const code = template.replace('__CATALOG_VERSION__', version)
       .replace('/*__ASSET_DIGESTS__*/{}', JSON.stringify(digests));
@@ -168,7 +168,7 @@ module.exports = {
     const {state, first, load, start} = site();
     await start();
     await assert.rejects(load(next).install());
-    for (const name of [shard, 'catalog_data.js']) {
+    for (const name of [shard, 'catalog_data.js', 'name_index.js']) {
       assert.equal((await first.get(versioned(name, next))).status, 409);
       assert.equal((await first.get(name)).status, 409);
     }
@@ -178,6 +178,17 @@ module.exports = {
     state.online = false;
     assert.equal((await first.get(versioned(shard, old))).status, 503);
     assert.equal(await (await first.get('catalog.html', {mode: 'navigate'})).text(), 'catalog.html ' + old);
+  },
+  async 'PWA caches optional filename index on demand under the current version and serves it offline'() {
+    const {state, first, start} = site();
+    await start();
+    assert.equal((await first.get('name_index.js')).status, 409);
+    assert.equal((await first.get(versioned('name_index.js', next))).status, 409);
+    assert.equal((await first.get(versioned('name_index.js', old))).status, 200);
+    assert.equal(await (await first.get(versioned('name_index.js', old))).text(), 'name_index.js ' + old);
+    state.online = false;
+    assert.equal(await (await first.get(versioned('name_index.js', old))).text(), 'name_index.js ' + old);
+    assert.equal((await first.get('name_index.js')).status, 409);
   },
   async 'PWA bypasses APIs, external URLs, Range and arbitrary resources; only navigations get HTML'() {
     const {state, first, start, caches} = site();
@@ -202,6 +213,24 @@ module.exports = {
     const missing = await first.get(versioned('catalog_data.js', old));
     assert.equal(missing.status, 503);
     assert.equal(await missing.text(), '');
+  },
+  async 'PWA offline missing file list explains uncached state and retries on reload'() {
+    const scripts = [];
+    const ui = require('./harness')('', {onScript: script => scripts.push(script), navigator: {onLine: false}});
+    ui.catalog.cache_version = old;
+    ui.catalog.shard_integrity = {p0065: 'demo'};
+    let rows = null;
+    ui.filesFor('p0065', result => { rows = result; });
+    assert.equal(scripts.length, 1);
+    scripts[0].onerror();
+    assert.equal(rows.length, 0);
+    assert.match(ui.notices.map(n => n.message).join(' | '), /尚未缓存|离线/);
+    ui.retryFailedParts();
+    ui.filesFor('p0065', result => { rows = result; });
+    assert.equal(scripts.length, 2);
+    ui.setFilePart('p0065', [{p: 'p0065', n: 'a.mp3'}]);
+    scripts[1].onload();
+    assert.equal(rows[0].n, 'a.mp3');
   },
   async 'PWA partition eviction caps file lists at 480, keeps shell, tolerates quota errors'() {
     const {caches, state, first, start} = site();

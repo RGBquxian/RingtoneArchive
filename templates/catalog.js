@@ -11,10 +11,15 @@
 
   var S = {
     q: "",
+    fileSearch: false,     // 是否按包内文件名搜索（使用可选索引 name_index.js）
     analysis: "", // files=文件浏览，overlap=重复重叠
     filePkg: "",
     pendingFilePkg: "",
     fileQ: "",
+    fileScope: "path",     // path=文件名或目录 | name=仅文件名（从文件名结果进入时）
+    fileFocusRow: null,    // 待定位的包内原始行号（点击命中示例时设置）
+    fileHighlightObj: null, // 当前高亮的文件行对象
+    filePrev: null,        // 跳入文件名结果前的文件浏览状态，返回列表时还原
     filePage: 1,
     filePageSize: 50,
     fileExt: "",
@@ -738,6 +743,8 @@
     return false;
   }
   function helpBodyHtml() {
+    var niRowsText = (C.name_index && C.name_index.rows) ? fmtNum(C.name_index.rows) : "130,107";
+    var niSizeText = nameIndexSizeLabel();
     var groups = [
       ["搜索与导航", [
         ["/", "聚焦搜索框（输入时先按 Esc 退出输入）"],
@@ -770,6 +777,12 @@
         ["品牌:华为", "按字段筛选：可用 品牌 / 年份 / 类型 / 家族 / 来源 / 置信度，全角冒号也行"],
         ["年份:2014-2016", "年份支持区间；多个条件以空格分隔（与关键词同时生效，如「类型:铃声 huawei」）"],
         ["sanxing / sx", "拼音全拼或首字母均可匹配名称、品牌、系统（多音字按词组定音，如 音乐→yinyue、长虹→changhong）"]
+      ]],
+      ["文件名搜索", [
+        ["文件名", "点击搜索框右侧「文件名」开关，把搜索范围切换为全库 " + niRowsText + " 条包内文件名；再点一次恢复包名 / 品牌 / 拼音搜索"],
+        ["alarm cloud", "多个关键词用空格分隔，需同时包含、大小写不敏感；整包统计包含其子包，子包卡片只显示自身命中"],
+        ["命中数", "卡片上的命中徽标与示例文件名可点击：徽标以「仅文件名」打开文件浏览（可切回文件名或目录），示例定位到该行并高亮；工具栏「导出命中 CSV」只导出当前筛选范围全部页的命中（含子包与包内行号）"],
+        ["离线", "文件名索引首次使用时按需加载（" + niSizeText + "，按目录版本缓存）；离线且尚未缓存时先联网加载一次；旧页面遇到目录更新会提示刷新"]
       ]]
     ];
     var html = groups.map(function (g) {
@@ -911,7 +924,7 @@
   /* 第 32 步（清单第 13 项）：离线横幅（网络断开 / 本地服务未运行），与空态/错误态共用 .state 组件 */
   function offlineBannerHtml() {
     if (navigator.onLine === false) {
-      return stateBox({ kind: "offline", extra: "state-banner", title: "网络已断开", text: "页面只显示本机已缓存的内容，试听与文件清单暂不可用；恢复联网后会自动重新检查本地服务。", actions: '<button type="button" class="ghost small" data-offline-retry="1">重新检查</button>' });
+      return stateBox({ kind: "offline", extra: "state-banner", title: "网络已断开", text: "页面只显示本机已缓存的内容；试听与未缓存的包内文件清单需恢复联网后使用，联网后会自动重试。", actions: '<button type="button" class="ghost small" data-offline-retry="1">重新检查</button>' });
     }
     if (SERVICE_PROBED && SERVICE_OFFLINE) {
       return stateBox({ kind: "offline", extra: "state-banner", title: "本地服务未运行 · 离线模式", html: '当前只显示已缓存的内容，试听不可用。请在项目目录运行 <code>' + OFFLINE_SERVICE_CMD + '</code> 后刷新或重新检测。', actions: '<button type="button" class="primary-action small" data-offline-retry="1">重新检测</button><button type="button" class="ghost small" data-offline-service="1">服务状态</button>' });
@@ -1026,7 +1039,8 @@
   function retryFailedParts() {
     if (!Object.keys(FILE_FAILED).length) return;
     FILE_FAILED = Object.create(null);
-    if (S.analysis === "files" && $("file-retry")) renderAnalysis();
+    // 联网恢复后，已打开的文件浏览页立即重新请求清单（其它面板保留原状态）。
+    if (S.analysis === "files") renderAnalysis();
   }
   function filesFor(pkg, callback) {
     if (FILE_BY_PKG[pkg]) { callback(FILE_BY_PKG[pkg]); return; }
@@ -1051,13 +1065,14 @@
       var quiet = FILE_QUIET > 0;   // 在回调执行前捕获：回调里会把 FILE_QUIET 减回去
       FILE_ACTIVE = Math.max(0, FILE_ACTIVE - 1);
       var cbs = FILE_LOADING[pkg] || [];
+      var offline = !ok && navigator.onLine === false;
       if (ok) { FILE_BY_PKG[pkg] = rows; delete FILE_FAILED[pkg]; }
-      else FILE_FAILED[pkg] = 1;
+      else FILE_FAILED[pkg] = offline ? "offline" : "error";
       delete FILE_LOADING[pkg];
       sc.remove();
       cbs.forEach(function (cb) { try { cb(rows); } catch (e) {} });
       if (ok) { if (!quiet) notify("文件清单加载完成，共 " + rows.length + " 项。", "success", 1600); }
-      else if (!quiet) notify("文件清单加载失败，请稍后重试。", "error", 3000);
+      else if (!quiet) notify(offline ? "该包的文件清单尚未缓存：当前离线，联网后会自动重试。" : "文件清单加载失败，请检查本地服务或网络后重试。", "error", 3200);
       pumpFileQueue();
     }
     sc.onload = function () {
@@ -3385,13 +3400,13 @@
     S.page = 1; var ex=exitPanelView(); initFilters(); render(); if (ex) window.scrollTo({top:0,behavior:"smooth"});
   }
   function clearAllFilters() {
-    S.q = ""; S.view = "all"; S.src.clear(); S.conf.clear(); S.gran.clear(); S.family = ""; S.kind = ""; S.brand = ""; S.pendingBrand = ""; S.selectedId = ""; S.alpha = ""; S.yFrom = null; S.yTo = null; S.dupOnly = false; S.qmFilter.clear(); S.page = 1;
+    S.q = ""; S.view = "all"; S.src.clear(); S.conf.clear(); S.gran.clear(); S.family = ""; S.kind = ""; S.brand = ""; S.pendingBrand = ""; S.selectedId = ""; S.alpha = ""; S.yFrom = null; S.yTo = null; S.dupOnly = false; S.fileSearch = false; syncFileSearchUi();; S.qmFilter.clear(); S.page = 1;
     $("q").value = ""; $("y-from").value = ""; $("y-to").value = ""; $("filter-family").value = "";
     var ex=exitPanelView(); initFilters(); render(); if (ex) window.scrollTo({top:0,behavior:"smooth"}); notify("已清除全部筛选条件", "success", 1800);
   }
   function clearFiltersQuiet() {
     // 统计看板下钻用：清空其它维度，避免旧条件叠加导致结果变少
-    S.q = ""; S.view = "all"; S.src.clear(); S.conf.clear(); S.gran.clear(); S.family = ""; S.kind = ""; S.brand = ""; S.pendingBrand = ""; S.selectedId = ""; S.alpha = ""; S.yFrom = null; S.yTo = null; S.dupOnly = false; S.qmFilter.clear(); S.page = 1;
+    S.q = ""; S.view = "all"; S.src.clear(); S.conf.clear(); S.gran.clear(); S.family = ""; S.kind = ""; S.brand = ""; S.pendingBrand = ""; S.selectedId = ""; S.alpha = ""; S.yFrom = null; S.yTo = null; S.dupOnly = false; S.fileSearch = false; syncFileSearchUi();; S.qmFilter.clear(); S.page = 1;
     if ($("q")) $("q").value = "";
     if ($("y-from")) $("y-from").value = "";
     if ($("y-to")) $("y-to").value = "";
@@ -3425,10 +3440,336 @@
     for (var i = 0; i < list.length; i++) { if (list[i].kind === "pkg") return list[i].id; if (list[i].pkg) return list[i].pkg; }
     return "";
   }
+  /* ---------- 全库文件名搜索：可选索引 name_index.js（schema 2 统一归属字典），首次使用时按需加载 ---------- */
+  var NAME_INDEX = null;          // { schema, entries, owners, rows }，全部校验通过后才发布
+  var NAME_INDEX_LOWER = null;    // 每条目文件名的小写形式
+  var NAME_INDEX_OWNER = null;    // 每条目归属：整包 ID 或子包 ID
+  var NAME_INDEX_PARENT = null;   // 每条目所属整包 ID
+  var NAME_INDEX_ROW = null;      // 每条目在整包内的原始行号（从 0 起；schema 1 为 -1）
+  var NAME_INDEX_PROMISE = null;
+  var NAME_INDEX_ERROR = "";
+  var NAME_INDEX_LOAD_SEQ = 0;
+  var NAME_INDEX_MS = 0;
+  var NAME_HITS = null;           // 当前查询的缓存结果
+  var Q_PLACEHOLDER_DEFAULT = "搜索包名、品牌、系统或路径";
+  var Q_PLACEHOLDER_FILES = "搜索包内文件名（空格分隔=同时包含）";
+  var NAME_SAMPLE_MAX = 3;
+
+  function nameIndexWeb() { return location.protocol === "http:" || location.protocol === "https:"; }
+
+  function nameIndexUrl() {
+    var base = "name_index.js";
+    return (nameIndexWeb() && C.cache_version) ? base + "?v=" + encodeURIComponent(C.cache_version) : base;
+  }
+
+  function nameIndexSizeLabel() {
+    return (C.name_index && C.name_index.bytes) ? (C.name_index.bytes / 1048576).toFixed(1) + " MB" : "约 3.5 MB";
+  }
+
+  // 校验索引结构、归属表、计数与下标，全部通过后返回新数组；任何一项失败都不改动现有索引。
+  function nameIndexNormalize(data) {
+    if (!data || (data.schema !== 1 && data.schema !== 2)) throw new Error("文件名索引格式无效");
+    var owners = data.schema === 2 ? data.owners : data.packages;
+    if (!Array.isArray(owners) || !Array.isArray(data.entries)) throw new Error("文件名索引格式无效");
+    var ownerSeen = Object.create(null);
+    for (var o = 0; o < owners.length; o++) {
+      var oid = owners[o];
+      if (typeof oid !== "string" || !oid || ownerSeen[oid]) throw new Error("文件名索引归属无效");
+      ownerSeen[oid] = true;
+      if (data.schema === 2) {
+        if (PKG[oid]) continue;
+        if (!SUB[oid] || !PKG[SUB[oid].pkg]) throw new Error("文件名索引子包归属无效：" + oid);
+      } else if (!PKG[oid]) {
+        throw new Error("文件名索引包归属无效：" + oid);
+      }
+    }
+    var expected = (data.schema === 2 && C.name_index) ? C.name_index : null;
+    if (expected && (expected.schema !== data.schema || expected.owners !== owners.length || expected.rows !== data.entries.length)) {
+      throw new Error("文件名索引与当前目录版本不匹配");
+    }
+    var n = data.entries.length;
+    var lower = new Array(n), ownerOf = new Array(n), parentOf = new Array(n), rowOf = new Array(n);
+    var counters = Object.create(null);
+    for (var i = 0; i < n; i++) {
+      var ent = data.entries[i];
+      if (!Array.isArray(ent) || ent.length !== 2) throw new Error("文件名索引条目无效");
+      var oi = ent[0], nm = ent[1];
+      if (typeof oi !== "number" || oi < 0 || oi >= owners.length || Math.floor(oi) !== oi) throw new Error("文件名索引归属下标越界");
+      if (typeof nm !== "string" || !nm) throw new Error("文件名索引文件名无效");
+      var owner = owners[oi];
+      var parent = data.schema === 2 ? (PKG[owner] ? owner : SUB[owner].pkg) : owner;
+      var row = data.schema === 2 ? (counters[parent] || 0) : -1;   // 先给全部行编号再过滤
+      if (data.schema === 2) counters[parent] = row + 1;
+      ownerOf[i] = owner; parentOf[i] = parent; rowOf[i] = row; lower[i] = nm.toLowerCase();
+    }
+    return {
+      index: { schema: data.schema, entries: data.entries, owners: owners.length, rows: n },
+      lower: lower, owner: ownerOf, parent: parentOf, row: rowOf
+    };
+  }
+
+  function nameSearchLoad() {
+    if (NAME_INDEX) return Promise.resolve(NAME_INDEX);
+    if (NAME_INDEX_PROMISE) return NAME_INDEX_PROMISE;
+    NAME_INDEX_ERROR = "";
+    var seq = ++NAME_INDEX_LOAD_SEQ;
+    NAME_INDEX_PROMISE = new Promise(function (resolve, reject) {
+      var script = document.createElement("script");
+      var started = Date.now();
+      var settled = false;
+      function fail(message) {
+        if (settled) return;
+        settled = true;
+        if (seq !== NAME_INDEX_LOAD_SEQ) return;   // 忽略迟到的旧请求
+        NAME_INDEX_PROMISE = null;
+        NAME_INDEX_ERROR = message || "文件名索引加载失败";
+        try { if (script.parentNode && script.parentNode.removeChild) script.parentNode.removeChild(script); else if (script.remove) script.remove(); } catch (e) {}
+        reject(new Error(NAME_INDEX_ERROR));
+      }
+      function succeed(raw) {
+        if (settled || seq !== NAME_INDEX_LOAD_SEQ) return;
+        var made;
+        try { made = nameIndexNormalize(raw); }
+        catch (err) { fail(err && err.message ? err.message : "文件名索引格式无效"); return; }
+        settled = true;
+        NAME_INDEX = made.index;
+        NAME_INDEX_MS = Math.max(0, Date.now() - started);
+        NAME_INDEX_LOWER = made.lower;
+        NAME_INDEX_OWNER = made.owner;
+        NAME_INDEX_PARENT = made.parent;
+        NAME_INDEX_ROW = made.row;
+        NAME_HITS = null;
+        try { if (script.parentNode && script.parentNode.removeChild) script.parentNode.removeChild(script); else if (script.remove) script.remove(); } catch (e) {}
+        resolve(NAME_INDEX);
+      }
+      var url = nameIndexUrl();
+      script.async = true;
+      if (nameIndexWeb() && C.name_index && C.name_index.integrity) script.integrity = "sha256-" + C.name_index.integrity;
+      script.src = url;
+      script.onload = function () {
+        if (settled) return;
+        var raw = window.CATALOG_NAME_INDEX;
+        try { delete window.CATALOG_NAME_INDEX; } catch (e) { window.CATALOG_NAME_INDEX = undefined; }
+        succeed(raw);
+      };
+      script.onerror = function () {
+        if (settled) return;
+        if (nameIndexWeb() && typeof fetch === "function") {
+          // 旧页面在新版本 Service Worker 下会收到 409：提示刷新，而不是笼统的加载失败。
+          fetch(url, {cache: "no-store"}).then(function (resp) {
+            fail(resp && resp.status === 409 ? "目录已更新，请刷新页面后继续" : "文件名索引加载失败");
+          }).catch(function () { fail("文件名索引加载失败"); });
+        } else {
+          fail("文件名索引加载失败");
+        }
+      };
+      try { document.head.appendChild(script); } catch (e) { fail("无法加载文件名索引"); }
+    });
+    return NAME_INDEX_PROMISE;
+  }
+
+  function nameSearchEnsure() {
+    if (NAME_INDEX || NAME_INDEX_PROMISE || NAME_INDEX_ERROR) return;
+    nameSearchLoad().then(function () {
+      if (S.fileSearch) { try { render(); } catch (e) {} }
+    }).catch(function () {
+      if (S.fileSearch) { try { render(); } catch (e) {} }
+    });
+  }
+
+  function nameSearchRetry() {
+    NAME_INDEX_ERROR = "";
+    NAME_INDEX_PROMISE = null;
+    NAME_HITS = null;
+    nameSearchEnsure();
+    try { render(); } catch (e) {}
+  }
+
+  function nameSearchCompute() {
+    var raw = String(S.q || "").trim().toLowerCase();
+    if (!raw || !NAME_INDEX) return null;
+    if (NAME_HITS && NAME_HITS.query === raw) return NAME_HITS;
+    var terms = raw.split(/\s+/).filter(Boolean);
+    var started = Date.now();
+    var ownerHits = Object.create(null);   // 子包只统计自己的行；整包键也保留自己的行
+    var pkgHits = Object.create(null);     // 整包统计整包 + 全部子包的命中行
+    var matchedRows = [];  // 仅缓存本次关键词命中的索引行号，筛选条件在导出时读取。
+    function addHit(table, key, name, row, owner, parent) {
+      var h = table[key];
+      if (!h) h = table[key] = { count: 0, samples: [] };
+      h.count++;
+      if (h.samples.length < NAME_SAMPLE_MAX) h.samples.push({ name: name, row: row, owner: owner, parent: parent });
+    }
+    for (var i = 0; i < NAME_INDEX_LOWER.length; i++) {
+      var lname = NAME_INDEX_LOWER[i];
+      var ok = true;
+      for (var j = 0; j < terms.length; j++) {
+        if (lname.indexOf(terms[j]) < 0) { ok = false; break; }
+      }
+      if (!ok) continue;
+      matchedRows.push(i);
+      var owner = NAME_INDEX_OWNER[i], parent = NAME_INDEX_PARENT[i];
+      var name = String(NAME_INDEX.entries[i][1]);
+      addHit(ownerHits, owner, name, NAME_INDEX_ROW[i], owner, parent);
+      addHit(pkgHits, parent, name, NAME_INDEX_ROW[i], owner, parent);
+    }
+    var subCount = 0;
+    for (var k in ownerHits) { if (!PKG[k]) subCount++; }
+    NAME_HITS = {
+      query: raw, terms: terms, ownerHits: ownerHits, pkgHits: pkgHits, hits: pkgHits,
+      matchedRows: matchedRows, totalFiles: matchedRows.length,
+      pkgCount: Object.keys(pkgHits).length, subCount: subCount,
+      ms: Math.max(0, Date.now() - started)
+    };
+    return NAME_HITS;
+  }
+
+  function fileHitsCardHtml(it) {
+    if (!S.fileSearch || !String(S.q || "").trim()) return "";
+    var res = nameSearchCompute();
+    if (!res) return "";
+    var target = it.id;
+    var h = it.kind === "pkg" ? res.pkgHits[it.id] : res.ownerHits[it.id];
+    if (!h) return "";
+    var samples = h.samples.map(function (s) {
+      return '<button type="button" class="file-hit-sample" data-file-hit="' + esc(target) + '" data-file-row="' + esc(s.row) + '" title="在文件浏览中定位该命中文件（' + esc(s.name) + '）">' + esc(s.name) + "</button>";
+    }).join("");
+    var tip = it.kind === "pkg" ? "在文件浏览中查看该包命中文件（仅文件名）" : "在文件浏览中查看该子包命中文件（仅文件名）";
+    return '<div class="card-file-hits"><button type="button" class="file-hit-badge" data-file-hit="' + esc(target) + '" title="' + tip + '">文件名命中 <b>' + fmtNum(h.count) + "</b></button>" + samples +
+      (h.count > h.samples.length ? '<span class="file-hit-more">+' + fmtNum(h.count - h.samples.length) + "</span>" : "") + "</div>";
+  }
+
+  function fileHitTarget(pkgId, query) {
+    var id = pkgId;
+    if (!id || !(PKG[id] || SUB[id])) return false;
+    if (S.analysis !== "files") {
+      S.filePrev = { filePkg: S.filePkg, fileQ: S.fileQ, fileScope: S.fileScope, filePage: S.filePage,
+        fileExt: S.fileExt, fileQm: S.fileQm, fileMin: S.fileMin, fileMax: S.fileMax };
+    }
+    S.favoriteOnly = false;
+    S.playlistOnly = false;
+    S.detailReturn = "";
+    S.analysis = "files";
+    S.filePkg = id;
+    S.fileQ = query === undefined ? String(S.q || "").trim() : String(query || "").trim();
+    S.fileScope = "name";   // 文件名结果进入：仅匹配文件名，与卡片口径一致
+    S.fileExt = ""; S.fileQm = ""; S.fileMin = null; S.fileMax = null;
+    S.fileFocusRow = null; S.fileHighlightObj = null;
+    S.filePage = 1;
+    return true;
+  }
+
+  function openFileHits(pkgId, query, row) {
+    if (!fileHitTarget(pkgId, query)) return false;
+    if (row !== undefined && row !== null && row !== "") {
+      var n = parseInt(row, 10);
+      if (!isNaN(n) && n >= 0) S.fileFocusRow = n;
+    }
+    syncArchiveNavigation("files");
+    render();
+    if (window.scrollTo) window.scrollTo({ top: 0, behavior: "smooth" });
+    return true;
+  }
+
+  // 当前筛选列表可见卡片对应的唯一命中行：整包卡片含其子包，子包卡片仅含自身的行。
+  function fileHitRowsFor(list, res) {
+    var pkgSet = Object.create(null), subSet = Object.create(null);
+    list.forEach(function (it) {
+      if (it.kind === "pkg") pkgSet[it.id] = true; else subSet[it.id] = true;
+    });
+    var seen = Object.create(null), out = [];
+    res.matchedRows.forEach(function (i) {
+      var owner = NAME_INDEX_OWNER[i], parent = NAME_INDEX_PARENT[i];
+      if (!pkgSet[parent] && !subSet[owner]) return;
+      if (seen[i]) return;
+      seen[i] = true;
+      out.push(i);
+    });
+    return out;
+  }
+
+  function fileSearchInfoHtml(list) {
+    if (!S.fileSearch) return "";
+    var raw = String(S.q || "").trim();
+    if (!raw) return '　·　<span class="fs-status">包内文件名搜索：输入关键词，多个词用空格分隔（同时包含）</span>';
+    if (NAME_INDEX_ERROR) return '　·　<span class="fs-status error">' + esc(NAME_INDEX_ERROR) + "</span>";
+    if (!NAME_INDEX) return '　·　<span class="fs-status loading">正在加载文件名索引…</span>';
+    var res = nameSearchCompute();
+    if (!res) return "";
+    var rows = fileHitRowsFor(list, res);
+    var parents = Object.create(null);
+    rows.forEach(function (i) { parents[NAME_INDEX_PARENT[i]] = true; });
+    return '　·　<span class="fs-status">当前筛选下包内文件名命中 <b>' + fmtNum(rows.length) + "</b> 条 / <b>" + fmtNum(Object.keys(parents).length) +
+      "</b> 个包　·　全库 " + fmtNum(res.totalFiles) + " 条 / " + fmtNum(res.pkgCount) + " 个包（" + res.ms + " ms）</span>";
+  }
+
+  function fileHitRows() {
+    if (!S.fileSearch) return [];
+    var res = nameSearchCompute();
+    if (!res || !res.totalFiles) return [];
+    var list = filtered();
+    if (!list.length) return [];
+    var indexes = fileHitRowsFor(list, res);
+    if (!indexes.length) return [];
+    var version = String(C.cache_version || "");
+    return indexes.map(function (i) {
+      var owner = NAME_INDEX_OWNER[i], parent = NAME_INDEX_PARENT[i];
+      var p = PKG[parent] || {};
+      var row = NAME_INDEX_ROW[i];
+      return [parent, p.name || "", p.brand || "", String(NAME_INDEX.entries[i][1]),
+        owner !== parent ? owner : "", row >= 0 ? String(row) : "", version];
+    });
+  }
+
+  function fileHitsCsv() {
+    var rows = fileHitRows();
+    if (!rows.length) return "";
+    return "\ufeff" + csvRows([["package", "package_name", "brand", "file_name", "subpackage", "package_row", "catalog_version"]].concat(rows));
+  }
+
+  function exportFileHits() {
+    var raw = String(S.q || "").trim();
+    if (!S.fileSearch || !raw) { notify("请先开启「文件名」并输入关键词", "info", 2000); return; }
+    if (!NAME_INDEX) { notify(NAME_INDEX_ERROR ? "文件名索引尚未加载：" + NAME_INDEX_ERROR : "文件名索引正在加载，请稍后再导出", "info", 2400); return; }
+    var csv = fileHitsCsv();
+    if (!csv) { notify("当前筛选范围内没有命中文件，无法导出", "info", 2000); return; }
+    downloadTextFile("filename_hits_" + statStamp() + ".csv", csv, "text/csv");
+  }
+
+  function syncFileHitExportUi() {
+    var btn = $("export-file-hits");
+    if (btn) btn.hidden = !(S.fileSearch && !!String(S.q || "").trim());
+  }
+
+  function syncFileSearchUi() {
+    var btn = $("q-file-mode");
+    if (btn) {
+      btn.setAttribute("aria-pressed", S.fileSearch ? "true" : "false");
+      if (btn.classList && btn.classList.toggle) btn.classList.toggle("on", !!S.fileSearch);
+    }
+    var input = $("q");
+    if (input) input.setAttribute("placeholder", S.fileSearch ? Q_PLACEHOLDER_FILES : Q_PLACEHOLDER_DEFAULT);
+  }
+
+  function toggleFileSearch(on) {
+    S.fileSearch = on === undefined ? !S.fileSearch : !!on;
+    S.page = 1;
+    syncFileSearchUi();
+    if (S.fileSearch && String(S.q || "").trim()) nameSearchEnsure();   // 空查询不下载索引
+    var ex = exitPanelView();
+    render();
+    if (ex) window.scrollTo({ top: 0, behavior: "smooth" });
+    closeSearchSuggestions();
+    try { var qi = $("q"); if (qi && qi.focus) qi.focus(); } catch (e) {}
+  }
+
   function filtered() {
     var q = S.q.trim().toLowerCase();
-    var qp = q ? searchParse(q) : null;
+    var fileMode = !!S.fileSearch;
+    if (fileMode && q) nameSearchEnsure();
+    var qp = (!fileMode && q) ? searchParse(q) : null;
     if (qp) searchEnsureIndex();
+    var fhits = (fileMode && q) ? nameSearchCompute() : null;
     var res = ITEMS.filter(function (it) {
       if (S.view === "pkg" && it.kind !== "pkg") return false;
       if (S.view === "sub" && it.kind !== "sub") return false;
@@ -3451,7 +3792,13 @@
       if (S.dupOnly && !it.dup) return false;
       if (S.qmFilter.size && !S.qmFilter.has(qmOf(qmTargetOf(it)) || "none")) return false;
       if (S.alpha && firstLetter(it.name) !== S.alpha) return false;
-      if (qp && !searchItemMatch(it, qp)) return false;
+      if (fileMode) {
+        if (q) {
+          if (!fhits) return false;
+          if (it.kind === "pkg") { if (!fhits.pkgHits[it.id]) return false; }
+          else if (!fhits.ownerHits[it.id]) return false;
+        }
+      } else if (qp && !searchItemMatch(it, qp)) return false;
       return true;
     });
     var key = S.sort;
@@ -3565,6 +3912,7 @@
       '<div class="card-meta card-meta-primary">' + meta + "</div>" +
       (Object.keys(it.kinds || {}).length ? '<div class="card-kinds">' + kindTags(it) + "</div>" : "") +
       qmRow +
+      fileHitsCardHtml(it) +
       parent + splitInfo +
       '<div class="card-divider"></div><div class="card-foot"><span class="card-stat"><b>' + fmtNum(it.audio) + '</b> 音频</span>' + (it.bytes ? '<span class="card-stat">' + fmtSize(it.bytes) + '</span>' : '') + qmSelectHtml(qmTargetOf(it), "qm-select-sm") + '<button type="button" class="play-card ghost small" data-play-package="' + esc(it.id) + '" title="直接试听该包中的第一个铃声">▶ 试听</button><span class="card-id">' + esc(it.id) + "</span></div>" +
       "</article>";
@@ -4952,14 +5300,35 @@
     }
   }
 
+  function fileQueryTerms(q) {
+    var raw = String(q || "").trim().toLowerCase();
+    return raw ? raw.split(/\s+/).filter(Boolean) : [];
+  }
+  // 文件名模式与全库文件名搜索共用同一口径：去首尾空白、小写、按空白拆词，全部词都须在同一文件名内。
+  function fileMatchesQuery(f, q, scope) {
+    var terms = fileQueryTerms(q);
+    if (!terms.length) return true;
+    if (scope === "name") {
+      var name = String(f.n || "").toLowerCase();
+      for (var i = 0; i < terms.length; i++) { if (name.indexOf(terms[i]) < 0) return false; }
+      return true;
+    }
+    var path = [f.p, f.sp || "", f.d, f.n, f.e].join(" ").toLowerCase();
+    for (var j = 0; j < terms.length; j++) { if (path.indexOf(terms[j]) < 0) return false; }
+    return true;
+  }
+  function restoreFilePrev() {
+    if (!S.filePrev) return;
+    var p = S.filePrev; S.filePrev = null;
+    S.filePkg = p.filePkg; S.fileQ = p.fileQ; S.fileScope = p.fileScope; S.filePage = p.filePage;
+    S.fileExt = p.fileExt; S.fileQm = p.fileQm; S.fileMin = p.fileMin; S.fileMax = p.fileMax;
+  }
   // 文件页按完整筛选结果分页，导出使用分页前的同一份结果。
   function getFilteredFiles() {
     var pkgId = SUB[S.filePkg] ? SUB[S.filePkg].pkg : S.filePkg;
-    var q = S.fileQ.trim().toLowerCase();
     return (FILE_BY_PKG[pkgId] || []).filter(function (f) {
       if (SUB[S.filePkg] && f.sp !== S.filePkg) return false;
-      var path = [f.p, f.sp || "", f.d, f.n, f.e].join(" ").toLowerCase();
-      if (q && path.indexOf(q) < 0) return false;
+      if (!fileMatchesQuery(f, S.fileQ, S.fileScope)) return false;
       if (S.fileExt && f.e !== S.fileExt) return false;
       if (S.fileMin !== null && f.s < S.fileMin) return false;
       if (S.fileMax !== null && f.s > S.fileMax) return false;
@@ -4985,14 +5354,29 @@
       if (!S.filePkg && PKG[S.pendingFilePkg]) { S.filePkg = S.pendingFilePkg; S.pendingFilePkg = ""; }
       var needPkg = S.filePkg ? (SUB[S.filePkg] ? SUB[S.filePkg].pkg : S.filePkg) : "";
       if (needPkg && FILE_FAILED[needPkg]) {
-        fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + stateBox({kind:"error",title:"文件清单加载失败",text:"可能是本地服务未启动或网络波动，请稍后重试。",actions:'<button type="button" class="primary-action small" id="file-retry">重新加载</button>'});
-        var retryBtn = $("file-retry"); if (retryBtn) retryBtn.onclick = function () { delete FILE_FAILED[needPkg]; renderAnalysis(); };
+        var fileOffline = FILE_FAILED[needPkg] === "offline" || navigator.onLine === false;
+        var fileBox = fileOffline
+          ? stateBox({kind:"offline",title:"该包文件清单未缓存 · 离线",text:"当前处于离线状态，这个包的文件清单尚未缓存到本机。恢复联网后会自动重新加载；也可以点击下方按钮重试。",actions:'<button type="button" class="primary-action small" id="file-retry">联网后重新加载</button>'})
+          : stateBox({kind:"error",title:"文件清单加载失败",text:"可能是本地服务未启动或网络波动，请稍后重试。",actions:'<button type="button" class="primary-action small" id="file-retry">重新加载</button>'});
+        fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + fileBox;
+        var retryBtn = $("file-retry");
+        if (retryBtn) retryBtn.onclick = function () {
+          if (navigator.onLine === false) { notify("当前仍处于离线状态，请恢复联网后再试。", "info", 2200); return; }
+          delete FILE_FAILED[needPkg]; renderAnalysis();
+        };
         return;
       }
       if (needPkg && !FILE_BY_PKG[needPkg]) { fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + stateBox({kind:"loading",title:"正在加载文件清单…",text:"该包的文件索引按需读取，请稍候。"}); filesFor(needPkg, function(){ renderAnalysis(); }); return; }
       var target = (S.filePkg && (PKG[S.filePkg] || SUB[S.filePkg])) || null;
       if (!target) { fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + stateBox({kind:"empty",title:"还没有选择要浏览的包",text:"请从包详情中点「打开文件浏览」，或在主列表先筛选出目标包后再进入文件浏览。",actions:'<button type="button" class="primary-action small" id="file-empty-pick">打开第一个可见包</button><button type="button" class="ghost small" id="file-empty-back">返回列表</button>'}); var fpPick=$("file-empty-pick"); if(fpPick) fpPick.onclick=function(){var id=firstVisiblePkg(); if(id){S.pendingFilePkg=id; S.filePkg=""; renderAnalysis();} else notify("当前列表没有可浏览的包，请先放宽筛选","info",2200);}; var fpBack=$("file-empty-back"); if(fpBack) fpBack.onclick=function(){S.analysis="";syncArchiveNavigation("all");render();}; return; }
       var rows = getFilteredFiles();
+      if (S.fileFocusRow !== null && S.fileFocusRow !== undefined) {
+        var baseRows = FILE_BY_PKG[needPkg] || [];
+        var focusPos = -1;
+        for (var fi = 0; fi < rows.length; fi++) { if (baseRows.indexOf(rows[fi]) === S.fileFocusRow) { focusPos = fi; break; } }
+        if (focusPos >= 0) { S.filePage = Math.floor(focusPos / S.filePageSize) + 1; S.fileHighlightObj = rows[focusPos]; }
+        S.fileFocusRow = null;   // 只在进入时定位一次，之后手动翻页不受影响
+      }
       var exts = {}; rows.forEach(function (f) { if (f.e) exts[f.e] = 1; });
       var pages = Math.max(1, Math.ceil(rows.length / S.filePageSize)); if (S.filePage > pages) S.filePage = pages;
       var pageRows = rows.slice((S.filePage-1)*S.filePageSize, S.filePage*S.filePageSize);
@@ -5000,14 +5384,14 @@
       var fileQmOpts = '<option value="">全部</option><option value="none"' + (S.fileQm === "none" ? " selected" : "") + '>未标记</option>' + QM_ORDER.map(function (m) { return '<option value="' + m + '"' + (S.fileQm === m ? " selected" : "") + '>' + esc(qmLabel(m)) + '</option>'; }).join("");
       fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览 <span class="d-note">· '+esc(target.name||S.filePkg)+'</span></h3></div><div class="file-panel-actions"><button class="ghost small" id="file-back-list" title="返回铃声列表（保留当前筛选）">← 返回列表</button>' + (S.detailReturn ? '<button class="ghost small" id="file-back-detail">返回详情</button>' : '') + '</div></div>' +
         '<div class="file-summary"><div><strong>'+fmtNum(rows.length)+'</strong><span>匹配文件</span></div><div><strong>'+fmtNum(playableCount)+'</strong><span>可试听</span></div><div><strong>'+fmtNum(formatCount)+'</strong><span>文件格式</span></div></div>' +
-        '<div class="analysis-tools file-tools"><label class="tool-search"><span>⌕</span><input id="file-q" placeholder="搜索文件名或目录" value="'+esc(S.fileQ)+'"></label><label><span>格式</span><select id="file-ext"><option value="">全部格式</option>' + Object.keys(exts).sort().map(function(e){return '<option value="'+esc(e)+'"'+(S.fileExt===e?' selected':'')+'>'+esc(e.toUpperCase())+'</option>';}).join('') + '</select></label>' +
+        '<div class="analysis-tools file-tools"><label><span>搜索范围</span><select id="file-scope"><option value="path"'+(S.fileScope==='name'?'':' selected')+'>文件名或目录</option><option value="name"'+(S.fileScope==='name'?' selected':'')+'>仅文件名</option></select></label><label class="tool-search"><span>⌕</span><input id="file-q" placeholder="'+(S.fileScope==='name'?'搜索文件名（仅文件名；多个词用空格分隔）':'搜索文件名或目录')+'" value="'+esc(S.fileQ)+'"></label><label><span>格式</span><select id="file-ext"><option value="">全部格式</option>' + Object.keys(exts).sort().map(function(e){return '<option value="'+esc(e)+'"'+(S.fileExt===e?' selected':'')+'>'+esc(e.toUpperCase())+'</option>';}).join('') + '</select></label>' +
         '<label><span>质量标记</span><select id="file-qm">' + fileQmOpts + '</select></label>' +
         '<label><span>大小范围</span><div class="size-range"><input id="file-min" type="number" placeholder="最小字节" value="'+(S.fileMin===null?'':S.fileMin)+'"><b>—</b><input id="file-max" type="number" placeholder="最大字节" value="'+(S.fileMax===null?'':S.fileMax)+'"></div></label></div>' +
-(rows.length ? '<div class="file-list"><table class="analysis-table file-table"><thead><tr><th>子包</th><th>文件</th><th>格式</th><th>大小</th><th>标记</th><th>操作</th></tr></thead><tbody>' + pageRows.map(function(f){ var can=playable(f), ext=fileExt(f), pm=playMode(ext), formatText=(f.e||'—').toUpperCase()+(pm==='synth'?' · 合成播放':pm==='transcode'?' · 转码播放':''); return '<tr><td><span class="file-subtag">'+esc(f.sp||f.p)+'</span></td><td class="file-path"><b>'+esc(f.n||'—')+'</b>'+(f.d?'<small>'+esc(f.d)+'</small>':'')+'</td><td><span class="format-tag '+(can?'format-playable':'format-other')+'">'+esc(formatText)+'</span></td><td class="num">'+fmtSize(f.s)+'</td><td class="file-qm-cell">'+qmSelectHtml(qmFileTarget(f), "qm-select-sm")+'</td><td class="file-actions">'+(can?'<button class="primary-action small" data-play="'+esc(f.p)+'" data-dir="'+esc(f.d||'')+'" data-name="'+esc(f.n||'')+'">播放</button> <button class="ghost small" data-queue-add="'+esc(JSON.stringify(f))+'">队列</button>':'<span class="unsupported" title="'+esc(unsupportedReason(f))+'">不可试听</span>')+' <button class="ghost small fav-toggle'+(isFavorite(f)?' on':'')+'" data-fav-toggle="'+esc(JSON.stringify(f))+'" aria-pressed="'+(isFavorite(f)?'true':'false')+'" title="加入或移出收藏">'+(isFavorite(f)?'★ 已收藏':'☆ 收藏')+'</button></td></tr>';}).join('') + '</tbody></table></div><div class="pager file-pager"><button id="file-prev">‹</button><span>'+S.filePage+' / '+pages+'</span><button id="file-next">›</button></div>' : stateBox({kind:"empty",title:"没有符合条件的文件",text:"当前筛选条件下没有匹配的文件，试试放宽关键词、格式、大小范围或质量标记条件。",actions:'<button type="button" class="ghost small" id="file-clear-filters">清除文件筛选</button>'}));
-      var backDetail=$("file-back-detail"); if(backDetail) backDetail.onclick=function(){var id=S.detailReturn;S.detailReturn="";S.analysis="";render();if(id)openDrawer(id);};
-      var backList=$("file-back-list"); if(backList) backList.onclick=function(){S.analysis="";S.detailReturn="";syncArchiveNavigation("all");render();window.scrollTo({top:0,behavior:"smooth"});};
-      $("file-q").oninput=function(){S.fileQ=this.value;S.filePage=1;renderAnalysis();}; $("file-ext").onchange=function(){S.fileExt=this.value;S.filePage=1;renderAnalysis();}; $("file-qm").onchange=function(){S.fileQm=this.value;S.filePage=1;renderAnalysis();}; $("file-min").onchange=function(){S.fileMin=parseInt(this.value,10);if(isNaN(S.fileMin))S.fileMin=null;S.filePage=1;renderAnalysis();}; $("file-max").onchange=function(){S.fileMax=parseInt(this.value,10);if(isNaN(S.fileMax))S.fileMax=null;S.filePage=1;renderAnalysis();}; var fpv=$("file-prev"); if(fpv) fpv.onclick=function(){if(S.filePage>1){S.filePage--;renderAnalysis();}}; var fnx=$("file-next"); if(fnx) fnx.onclick=function(){if(S.filePage<pages){S.filePage++;renderAnalysis();}};
-      var fcf=$("file-clear-filters"); if(fcf) fcf.onclick=function(){S.fileQ="";S.fileExt="";S.fileQm="";S.fileMin=null;S.fileMax=null;S.filePage=1;renderAnalysis();};
+(rows.length ? '<div class="file-list"><table class="analysis-table file-table"><thead><tr><th>子包</th><th>文件</th><th>格式</th><th>大小</th><th>标记</th><th>操作</th></tr></thead><tbody>' + pageRows.map(function(f){ var can=playable(f), ext=fileExt(f), pm=playMode(ext), formatText=(f.e||'—').toUpperCase()+(pm==='synth'?' · 合成播放':pm==='transcode'?' · 转码播放':''); return '<tr'+(f===S.fileHighlightObj?' class="file-row-hit"':'')+'><td><span class="file-subtag">'+esc(f.sp||f.p)+'</span></td><td class="file-path"><b>'+esc(f.n||'—')+'</b>'+(f.d?'<small>'+esc(f.d)+'</small>':'')+'</td><td><span class="format-tag '+(can?'format-playable':'format-other')+'">'+esc(formatText)+'</span></td><td class="num">'+fmtSize(f.s)+'</td><td class="file-qm-cell">'+qmSelectHtml(qmFileTarget(f), "qm-select-sm")+'</td><td class="file-actions">'+(can?'<button class="primary-action small" data-play="'+esc(f.p)+'" data-dir="'+esc(f.d||'')+'" data-name="'+esc(f.n||'')+'">播放</button> <button class="ghost small" data-queue-add="'+esc(JSON.stringify(f))+'">队列</button>':'<span class="unsupported" title="'+esc(unsupportedReason(f))+'">不可试听</span>')+' <button class="ghost small fav-toggle'+(isFavorite(f)?' on':'')+'" data-fav-toggle="'+esc(JSON.stringify(f))+'" aria-pressed="'+(isFavorite(f)?'true':'false')+'" title="加入或移出收藏">'+(isFavorite(f)?'★ 已收藏':'☆ 收藏')+'</button></td></tr>';}).join('') + '</tbody></table></div><div class="pager file-pager"><button id="file-prev">‹</button><span>'+S.filePage+' / '+pages+'</span><button id="file-next">›</button></div>' : stateBox({kind:"empty",title:"没有符合条件的文件",text:"当前筛选条件下没有匹配的文件，试试放宽关键词、格式、大小范围或质量标记条件。",actions:'<button type="button" class="ghost small" id="file-clear-filters">清除文件筛选</button>'}));
+      var backDetail=$("file-back-detail"); if(backDetail) backDetail.onclick=function(){var id=S.detailReturn;S.detailReturn="";restoreFilePrev();S.analysis="";render();if(id)openDrawer(id);};
+      var backList=$("file-back-list"); if(backList) backList.onclick=function(){restoreFilePrev();S.analysis="";S.detailReturn="";S.fileHighlightObj=null;S.fileFocusRow=null;syncArchiveNavigation("all");render();window.scrollTo({top:0,behavior:"smooth"});};
+      $("file-scope").onchange=function(){S.fileScope=this.value==="name"?"name":"path";S.filePage=1;S.fileFocusRow=null;S.fileHighlightObj=null;renderAnalysis();}; $("file-q").oninput=function(){S.fileQ=this.value;S.filePage=1;S.fileHighlightObj=null;renderAnalysis();}; $("file-ext").onchange=function(){S.fileExt=this.value;S.filePage=1;S.fileHighlightObj=null;renderAnalysis();}; $("file-qm").onchange=function(){S.fileQm=this.value;S.filePage=1;S.fileHighlightObj=null;renderAnalysis();}; $("file-min").onchange=function(){S.fileMin=parseInt(this.value,10);if(isNaN(S.fileMin))S.fileMin=null;S.filePage=1;S.fileHighlightObj=null;renderAnalysis();}; $("file-max").onchange=function(){S.fileMax=parseInt(this.value,10);if(isNaN(S.fileMax))S.fileMax=null;S.filePage=1;S.fileHighlightObj=null;renderAnalysis();}; var fpv=$("file-prev"); if(fpv) fpv.onclick=function(){if(S.filePage>1){S.filePage--;renderAnalysis();}}; var fnx=$("file-next"); if(fnx) fnx.onclick=function(){if(S.filePage<pages){S.filePage++;renderAnalysis();}};
+      var fcf=$("file-clear-filters"); if(fcf) fcf.onclick=function(){S.fileQ="";S.fileExt="";S.fileQm="";S.fileMin=null;S.fileMax=null;S.fileScope="path";S.filePage=1;S.fileFocusRow=null;S.fileHighlightObj=null;renderAnalysis();};
     } else if (S.analysis === "overlap") {
       var dupCount = 0, dupMembersAll = 0;
       (C.dup_groups || []).forEach(function (g) { dupNonPrimaryMembers(g).forEach(function (id) { dupMembersAll++; if (qmOf("pkg:" + id) === "dup") dupCount++; }); });
@@ -5054,6 +5438,7 @@
   }
 
   function render() {
+    syncFileHitExportUi();
     if (S.favoriteOnly) { renderFavorites(); return; }
     if (S.playlistOnly) { renderPlaylist(); return; }
     renderAnalysis();
@@ -5072,7 +5457,7 @@
     info.innerHTML = "匹配 <b>" + fmtNum(total) + "</b> / " + fmtNum(ITEMS.length) + " 个" + scope + "（" +
       C.stats.packages + " 包 + " + C.subpackages.length + " 子包）" +
       (total ? "　·　第 <b>" + S.page + "</b> / " + pages + " 页（显示 " + (start + 1) + "–" + Math.min(start + S.pageSize, total) + "）" : "") +
-      searchResultHintHtml();
+      (S.fileSearch ? fileSearchInfoHtml(list) : searchResultHintHtml());
 
     $("cards").innerHTML = pageItems.map(cardHtml).join("");
     $("cards").classList.toggle("list-view", S.displayMode === "list");
@@ -5082,13 +5467,28 @@
       if (!total) {
         var hasMainFilter = !!(S.q || S.view !== "all" || S.brand || S.family || S.kind || S.src.size || S.conf.size || S.gran.size || S.yFrom !== null || S.yTo !== null || S.dupOnly || S.qmFilter.size || S.alpha);
         var hasQuery = !!S.q.trim();
-        emptyBox.innerHTML = hasMainFilter
-          ? stateBox({kind:"empty",title:"没有匹配的条目",text:hasQuery ? "没有找到符合当前搜索与筛选条件的条目，试试放宽筛选或换一个关键词。" : "当前筛选条件下没有匹配的条目，试试放宽条件或清除全部筛选。",actions:'<button type="button" class="primary-action small" id="empty-clear-filters">清除全部筛选</button>'})
-          : stateBox({kind:"empty",title:"暂时没有可显示的条目",text:"当前数据里没有可浏览的条目，请确认目录数据已正确生成。"});
+        if (S.fileSearch && hasQuery && !NAME_INDEX) {
+          var fsStale = NAME_INDEX_ERROR === "目录已更新，请刷新页面后继续";
+          emptyBox.innerHTML = NAME_INDEX_ERROR
+            ? stateBox({kind:"error",title:NAME_INDEX_ERROR,text:fsStale ? "当前页面属于旧版目录，刷新即可加载与当前目录配套的文件名索引。" : "包内文件名索引按需加载；当前离线或网络不可用时需先联网加载一次，之后浏览器缓存可离线使用。",actions:'<button type="button" class="primary-action small" id="fs-retry">重新加载</button>'})
+            : stateBox({kind:"loading",extra:"state-compact",title:"正在加载文件名索引…",text:"首次使用会按需加载全库文件名索引（" + nameIndexSizeLabel() + "），加载后页面与离线缓存可重复使用。"});
+        } else if (S.fileSearch && hasQuery && NAME_INDEX) {
+          var fsRes = nameSearchCompute();
+          var fsTerms = fsRes ? fsRes.terms : [S.q.trim().toLowerCase()];
+          emptyBox.innerHTML = fsRes && fsRes.totalFiles
+            ? stateBox({kind:"empty",title:"当前筛选范围内没有命中文件",text:"其他包中有匹配的文件名，试试放宽筛选条件或切换视图。"})
+            : stateBox({kind:"empty",title:"没有包内文件名匹配",text:"没有包内文件名同时包含“" + esc(fsTerms.join(" + ")) + "”。试试减少关键词或检查拼写；也可以关闭「文件名」回到包名搜索。"});
+        } else {
+          emptyBox.innerHTML = hasMainFilter
+            ? stateBox({kind:"empty",title:"没有匹配的条目",text:hasQuery ? "没有找到符合当前搜索与筛选条件的条目，试试放宽筛选或换一个关键词。" : "当前筛选条件下没有匹配的条目，试试放宽条件或清除全部筛选。",actions:'<button type="button" class="primary-action small" id="empty-clear-filters">清除全部筛选</button>'})
+            : stateBox({kind:"empty",title:"暂时没有可显示的条目",text:"当前数据里没有可浏览的条目，请确认目录数据已正确生成。"});
+        }
       }
     }
     var ecf = $("empty-clear-filters");
     if (ecf) ecf.onclick = function () { clearAllFilters(); };
+    var fsr = $("fs-retry");
+    if (fsr) fsr.onclick = function () { nameSearchRetry(); };
 
     renderPager(pages, total);
     writeHash();
@@ -6217,6 +6617,7 @@
   }
   function renderSearchSuggestions() {
     var input = $("q"), box = $("search-suggestions"); if (!input || !box) return;
+    if (S.fileSearch) { box.hidden = true; input.setAttribute("aria-expanded", "false"); SEARCH_SUGGEST.rows = []; SEARCH_SUGGEST.active = -1; return; }
     var q = input.value, rows = searchSuggestions(q);
     SEARCH_SUGGEST.q = q; SEARCH_SUGGEST.rows = rows; SEARCH_SUGGEST.active = -1;
     input.removeAttribute("aria-activedescendant");
@@ -6239,8 +6640,11 @@
     syncArchiveNavigation(S.favoriteOnly ? "favorites" : (S.playlistOnly ? "playlist" : (S.analysis || "all")));
     $("q").addEventListener("input", debounce(function (e) {
       S.q = e.target.value; S.page = 1; var ex=exitPanelView(); render(); if (ex) window.scrollTo({top:0,behavior:"smooth"}); renderSearchSuggestions();
-    }, 120));
+    }, 80));
     $("q").addEventListener("focus", renderSearchSuggestions);
+    var qFileModeBtn = $("q-file-mode");
+    if (qFileModeBtn) qFileModeBtn.addEventListener("click", function () { toggleFileSearch(); });
+    syncFileSearchUi();
     $("search-suggestions").addEventListener("click", function(e){
       var clear=e.target.closest("[data-clear-search-history]"); if(clear){try{localStorage.removeItem("catalogSearchHistory");}catch(err){} renderSearchSuggestions(); return;}
       var b=e.target.closest("[data-suggestion]"); if(!b)return;
@@ -6296,6 +6700,7 @@
     bindBackupPanel();
     $("export-view").addEventListener("click", function(){ exportCurrent(); });
     $("export-md").addEventListener("click", function(){ exportMarkdown(); });
+    var efhBtn = $("export-file-hits"); if (efhBtn) efhBtn.addEventListener("click", function(){ exportFileHits(); });
     $("save-filter").addEventListener("click", function(){ saveFilter(); });
     $("print-view").addEventListener("click", function(){ window.print(); });
     function setDisplayMode(mode){ S.displayMode=mode==="list"?"list":"cards"; var cards=$("cards"); if(cards)cards.classList.toggle("list-view",S.displayMode==="list"); $("card-view").classList.toggle("on",S.displayMode==="cards"); $("list-view").classList.toggle("on",S.displayMode==="list"); $("card-view").setAttribute("aria-pressed",S.displayMode==="cards"?"true":"false"); $("list-view").setAttribute("aria-pressed",S.displayMode==="list"?"true":"false"); try{localStorage.catalogDisplayMode=S.displayMode;}catch(e){} }
@@ -6551,6 +6956,8 @@
       if (e.target.closest("select")) return;
       var play = e.target.closest("[data-play-package]");
       if (play) { e.preventDefault(); e.stopPropagation(); playPackage(play.getAttribute("data-play-package")); return; }
+      var fileHit = e.target.closest("[data-file-hit]");
+      if (fileHit) { e.preventDefault(); e.stopPropagation(); openFileHits(fileHit.getAttribute("data-file-hit"), undefined, fileHit.getAttribute("data-file-row")); return; }
       var qmCard = e.target.closest(".card");
       if (qmCard) openDrawer(qmCard.getAttribute("data-id"));
     });
@@ -6592,7 +6999,11 @@
         var pp = e.target.closest("[data-play-package]");
         if (pp) { e.preventDefault(); e.stopPropagation(); playPackage(pp.getAttribute("data-play-package")); return; }
         var fb = e.target.closest("[data-files]");
-        if (fb) { S.analysis = "files"; S.filePkg = fb.getAttribute("data-files"); S.detailReturn = drawer.getAttribute("data-id") || S.filePkg; S.fileQ = ""; S.filePage = 1; render(); closeDrawer(); return; }
+        if (fb) { var fileTargetId = fb.getAttribute("data-files"); var drawerId = drawer.getAttribute("data-id") || fileTargetId;
+          if (S.fileSearch && String(S.q || "").trim()) { fileHitTarget(fileTargetId); S.detailReturn = drawerId; }
+          else { if (S.analysis !== "files") S.filePrev = { filePkg: S.filePkg, fileQ: S.fileQ, fileScope: S.fileScope, filePage: S.filePage, fileExt: S.fileExt, fileQm: S.fileQm, fileMin: S.fileMin, fileMax: S.fileMax };
+            S.analysis = "files"; S.filePkg = fileTargetId; S.detailReturn = drawerId; S.fileQ = ""; S.fileScope = "path"; S.fileExt = ""; S.fileQm = ""; S.fileMin = null; S.fileMax = null; S.filePage = 1; S.fileFocusRow = null; S.fileHighlightObj = null; }
+          render(); closeDrawer(); return; }
         var gj = e.target.closest("[data-goto-overlap]");
         if (gj) { e.preventDefault(); closeDrawer(); qmGotoOverlap(); return; }
         var a = e.target.closest("[data-open]");
@@ -6653,6 +7064,7 @@
     (g("conf") || "").split(",").filter(Boolean).forEach(function (x) { S.conf.add(x); });
     (g("gran") || "").split(",").filter(Boolean).forEach(function (x) { S.gran.add(x); });
     if (g("dup") === "1") S.dupOnly = true;
+    if (g("fs") === "1") S.fileSearch = true;
     if (g("detail")) S.openId = g("detail");
   }
   function writeHash() {
@@ -6673,6 +7085,7 @@
     if (S.conf.size) ps.set("conf", Array.from(S.conf).join(","));
     if (S.gran.size) ps.set("gran", Array.from(S.gran).join(","));
     if (S.dupOnly) ps.set("dup", "1");
+    if (S.fileSearch) ps.set("fs", "1");
     var dr = $("drawer");
     var sid = dr && dr.classList.contains("open") ? dr.getAttribute("data-id") : "";
     if (sid) ps.set("detail", sid);
@@ -6765,6 +7178,10 @@
       getFilteredFiles, renderAnalysis, ensurePlayerControls, playPackage, exportCurrent, exportMarkdown, servicePost, audioUrl,
       csvCell, mergePlanCsv, intakeManifestCsv, exportFavoritesCsv, qmExportCsv,
       setQualityMark(key) { QM[key] = {mark: "keep"}; },
+      fileHitTarget, openFileHits, helpBodyHtml, fileHitRows, fileHitsCsv, exportFileHits, fileSearchInfoHtml,
+      fileHitsCardHtml, fileMatchesQuery, fileQueryTerms, restoreFilePrev,
+      nameSearchLoad, nameSearchRetry, nameSearchResult: nameSearchCompute, nameIndexNormalize,
+      nameSearchStatus() { return { loaded: !!NAME_INDEX, error: NAME_INDEX_ERROR, loadMs: NAME_INDEX_MS, hits: NAME_HITS }; },
       backupParse, backupMerge, backupReplace, bindBackupPanel,
       intakeBuildManifest, intakeCommandsPs1, setService(data) { LOCAL_SERVICE_DATA = data; },
       setBackup(parsed) { BK_PENDING = {parsed}; }

@@ -283,12 +283,12 @@
         <div>
           <div class="kicker">RingtoneArchive · 非官方整理</div>
           <h1>把上千个系统铃声包，<br>整理成<em>可检索的离线档案馆</em></h1>
-          <p class="lead">1,103 个整包 · 130,107 条音频。免解压直接试听，按品牌、年份、类型检索，带原创封面与热门榜单——一个只在本机运行的 Windows 桌面工具，<b>不含任何音频</b>。</p>
+          <p class="lead">1,103 个整包 · 585 个子包 · 130,107 条音频。免解压直接试听，按品牌、年份、类型或包内文件名检索，带原创封面与热门榜单——一个只在本机运行的 Windows 桌面工具，<b>不含任何音频</b>。</p>
           <p class="lead">有些铃声，是记忆的标记。某部手机响起的那一刻、某个人的来电、某段再也回不去的时光——都藏在一段旋律里。这个工具想做的，是让这些声音被好好留存，并在再次响起时，带你回到那时候。</p>
           <div class="cta-row">
             <a class="btn btn-primary" href="https://github.com/RGBquxian/RingtoneArchive/releases/latest">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
-              下载 v1.1.1
+              下载 v1.2.0
             </a>
             <a class="btn btn-ghost" href="https://github.com/RGBquxian/RingtoneArchive">查看源码</a>
           </div>
@@ -336,6 +336,11 @@
           <p>直接从 zip 里取音频播放；老式 MIDI / iMelody / MMF 由内置合成器转 WAV，amr / wma 等走可选 ffmpeg 转码。</p>
         </div>
         <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/><path d="M8 11h6"/></svg></div>
+          <h3>全库文件名搜索</h3>
+          <p>1,103 个包 / 130,107 条包内文件名按需索引：空格分词同时包含，整包与子包归属准确；命中可进入「仅文件名」文件浏览并定位高亮，支持导出当前筛选范围 CSV 与 PWA 离线缓存。</p>
+        </div>
+        <div class="feature">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 4 4-7 5 5"/><path d="M3 21h18"/></svg></div>
           <h3>热门铃声榜</h3>
           <p>26 首经典铃声 / 124 个版本 / 12 个品牌：总榜、品牌榜、类型榜、我的常听；热度 = 编辑热度 75% + 合集覆盖 25%。</p>
@@ -348,7 +353,7 @@
         <div class="feature">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/><path d="M9 12l2 2 4-4"/></svg></div>
           <h3>桌面端交付</h3>
-          <p>PyInstaller 打包 + Inno Setup 安装包，34 项自动化冒烟测试，GitHub Actions CI 双端校验，支持 GitHub Releases 自动更新。</p>
+          <p>PyInstaller 打包 + Inno Setup 安装包，36 项自动化冒烟测试，GitHub Actions CI 双端校验，支持 GitHub Releases 自动更新。</p>
         </div>
         <div class="feature">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg></div>
@@ -369,8 +374,8 @@
         <figcaption>热门榜单面板：26 首经典 / 默认铃声、124 个收录版本；版本 chips 切换后可直接试听，热度 = 编辑热度 × 75% + 合集覆盖 × 25%。</figcaption>
       </figure>
       <figure class="shot" style="margin-top:14px">
-        <img src="desk_v2.png" alt="系统铃声档案馆桌面端目录页示意：左侧导航、顶部搜索、卡片式目录列表" loading="lazy">
-        <figcaption>目录页（v2 示意）：左侧导航与筛选、顶部拼音搜索、卡片式列表；每个整包都有封面、试听与文件浏览入口。</figcaption>
+        <img src="desk_v2.png" alt="系统铃声档案馆桌面端目录页：左侧导航、顶部搜索与文件名开关、卡片式目录列表" loading="lazy">
+        <figcaption>目录页（v1.2.0）：左侧导航与筛选、顶部搜索与「文件名」全库检索开关、卡片式列表；每个整包都有封面、试听与文件浏览入口。</figcaption>
       </figure>
     </section>
 
@@ -426,26 +431,26 @@
       <div class="download">
         <div class="dl-card primary">
           <h3>安装版 <span class="pill">推荐</span></h3>
-          <div class="meta">RingtoneArchiveSetup.exe · v1.1.1 · 15.0 MB</div>
+          <div class="meta">RingtoneArchiveSetup.exe · v1.2.0 · 15.4 MB</div>
           <ul>
             <li>按当前用户安装，不需要管理员权限</li>
             <li>带开始菜单快捷方式与卸载程序</li>
             <li>自动检查 GitHub Releases 更新</li>
           </ul>
-          <a class="btn btn-primary" href="https://github.com/RGBquxian/RingtoneArchive/releases/download/v1.1.1/RingtoneArchiveSetup.exe">下载安装版</a>
+          <a class="btn btn-primary" href="https://github.com/RGBquxian/RingtoneArchive/releases/download/v1.2.0/RingtoneArchiveSetup.exe">下载安装版</a>
         </div>
         <div class="dl-card">
           <h3>绿色版</h3>
-          <div class="meta">RingtoneArchive-v1.1.1-win64.zip · 21.9 MB</div>
+          <div class="meta">RingtoneArchive-v1.2.0-win64.zip · 22.7 MB</div>
           <ul>
             <li>解压即用，不写注册表</li>
             <li>适合便携 / U 盘使用</li>
             <li>与安装版功能完全一致</li>
           </ul>
-          <a class="btn btn-ghost" href="https://github.com/RGBquxian/RingtoneArchive/releases/download/v1.1.1/RingtoneArchive-v1.1.1-win64.zip">下载绿色版</a>
+          <a class="btn btn-ghost" href="https://github.com/RGBquxian/RingtoneArchive/releases/download/v1.2.0/RingtoneArchive-v1.2.0-win64.zip">下载绿色版</a>
         </div>
       </div>
-      <p class="dl-foot">校验：每个文件都有对应的 <code>.sha256</code>（<code>&lt;hash&gt;  &lt;文件名&gt;</code>），文件名、字节数与 SHA-256 与候选发布清单一致（安装版 <code>a26ad56e…</code> · 15,777,383 字节；绿色版 <code>0b253e54…</code> · 22,928,986 字节）。程序<b>不含任何铃声音频</b>，首次运行需指向你本机的铃声合集目录。详见 <a href="https://github.com/RGBquxian/RingtoneArchive/releases/tag/v1.1.1">Release v1.1.1</a>。</p>
+      <p class="dl-foot">校验：每个文件都有对应的 <code>.sha256</code>（<code>&lt;hash&gt;  &lt;文件名&gt;</code>），文件名、字节数与 SHA-256 与候选发布清单一致（安装版 <code>b9e42cba…</code> · 16,097,556 字节；绿色版 <code>efa77ed8…</code> · 23,782,531 字节）。程序<b>不含任何铃声音频</b>，首次运行需指向你本机的铃声合集目录。详见 <a href="https://github.com/RGBquxian/RingtoneArchive/releases/tag/v1.2.0">Release v1.2.0</a>。</p>
     </section>
 
     <!-- STEPS -->

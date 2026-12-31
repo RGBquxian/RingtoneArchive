@@ -7,10 +7,10 @@
   python tools/smoke_exe.py --local-only                 # 只测本机，不切换 LAN、不写自启项，不查询更新
   python tools/smoke_exe.py --keep-temp -v               # 保留临时数据目录、打印每次调用的输出
 
-默认 34 项检查（全部通过打印 `SMOKE OK 34/34`、退出码 0；任一失败打印 FAIL 明细、退出码 1）：
+默认 36 项检查（全部通过打印 `SMOKE OK 36/36`、退出码 0；任一失败打印 FAIL 明细、退出码 1）：
   A 参数面：exe 存在、--version、--help、未知参数 rc=2 且不误启动
   B 默认动作（RINGTONE_NO_BROWSER=1）：打印地址、起托盘+服务、状态文件/服务进程/托盘进程就绪
-  C 服务面：status、/__status、/index/catalog.html、/__audio 未知包 404、restart（托盘 PID 不变、服务仍在线）、lan on/off
+  C 服务面：status、/__status、/__update 当前版本与 --version 一致、/index/catalog.html、/index/name_index.js 可选文件名索引、/__audio 未知包 404、restart（托盘 PID 不变、服务仍在线）、lan on/off
   D 停止面：stop（两行输出）、状态/托盘文件清空、进程退出、端口关闭、停止后 status（默认端口空闲时 rc=1「未运行」；被外部程序占用时提示「非本脚本记录」）
   E 其它入口：start/stop、tray/stop、--qr --text（SVG）/ 超长文本 rc=2、diag 落盘报告、autostart status/on/off
 隔离：把子进程的 LOCALAPPDATA 指到 %TEMP%\\ringtone_smoke_xxx，打包版数据目录随之落到该临时目录
@@ -192,7 +192,7 @@ def wait_until(pred, timeout=8.0, interval=0.15):
 def main(argv=None):
     global VERBOSE
     RESULTS.clear()
-    ap = argparse.ArgumentParser(description="打包产物冒烟（默认 34 项检查，隔离数据目录，不打开浏览器或窗口）")
+    ap = argparse.ArgumentParser(description="打包产物冒烟（默认 36 项检查，隔离数据目录，不打开浏览器或窗口）")
     ap.add_argument("--local-only", action="store_true",
                     help="只测本机，跳过 LAN 切换与自启写入，禁用在线更新，临时文件放在项目 .workbuddy/ 内")
     ap.add_argument("--exe", default=DEFAULT_EXE, help="要测的 RingtoneArchive.exe（默认 %s）" % DEFAULT_EXE)
@@ -242,6 +242,7 @@ def main(argv=None):
         # ---------- A 参数面 ----------
         rc, out, err = run_exe(exe, ["--version"], env, timeout)
         m = re.search(r"RingtoneArchive\s+(\d+\.\d+\.\d+)", out)
+        version = m.group(1) if m else ""
         check("--version 输出版本号", rc == 0 and bool(m), "rc=%s out=%r" % (rc, out[:80]))
 
         rc, out, err = run_exe(exe, ["--help"], env, timeout)
@@ -274,8 +275,22 @@ def main(argv=None):
               code == 200 and int(info.get("packages") or 0) > 0 and info.get("synth") is True and "ffmpeg" in info,
               "code=%s keys=%s" % (code, sorted(info)[:8]))
 
+        code, body = http_get(base + "/__update")
+        try:
+            update = json.loads(body.decode("utf-8"))
+        except Exception:
+            update = {}
+        check("/__update 当前版本与 --version 一致",
+              code == 200 and bool(version) and update.get("current") == version,
+              "code=%s current=%r expected=%r" % (code, update.get("current"), version))
+
         code, body = http_get(base + "/index/catalog.html")
         check("/index/catalog.html 200 且体积正常", code == 200 and len(body) > 100000, "code=%s len=%d" % (code, len(body)))
+
+        code, body = http_get(base + "/index/name_index.js")
+        check("/index/name_index.js 200 且含可选文件名索引",
+              code == 200 and len(body) > 100000 and b"window.CATALOG_NAME_INDEX" in body,
+              "code=%s len=%d" % (code, len(body)))
 
         code, body = http_get(base + "/__audio?p=__no_such_pkg__&d=(root)&n=x.mp3")
         check("/__audio 未知包返回 404", code == 404, "code=%s" % code)

@@ -12,7 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 from pathlib import Path
 
-from tools import build_catalog, pwa_assets
+from tools import build_catalog, build_name_index, pwa_assets
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "index"
@@ -152,7 +152,8 @@ class CatalogBuildTests(unittest.TestCase):
         digests = json.loads(worker.split("const DIGESTS = ", 1)[1].split(";", 1)[0])
         self.assertEqual(set(digests), {"files/p0026.js", "files/p0065.js", "catalog.html",
                                        "catalog_data.js", "manifest.json", "icon.svg",
-                                       "icon-192.png", "icon-512.png", "icon-maskable-512.png"})
+                                       "icon-192.png", "icon-512.png", "icon-maskable-512.png",
+                                       "name_index.js"})
         for name, value in digests.items():
             self.assertEqual(pwa_assets.integrity((self.out / name).read_bytes()), value, name)
         self.assertEqual(data["shard_integrity"]["p0026"], digests["files/p0026.js"])
@@ -164,6 +165,28 @@ class CatalogBuildTests(unittest.TestCase):
         plan = pwa_assets.plan(self.out, templates)
         new = pwa_assets.publish(self.out, templates, data, shards, plan)
         self.assertNotEqual(version, new)
+
+    def test_build_writes_optional_name_index_and_receipt(self):
+        self.build()
+        raw = (self.out / "name_index.js").read_bytes()
+        left = raw.decode("utf-8").strip()
+        self.assertTrue(left.startswith("window.CATALOG_NAME_INDEX = "))
+        data = json.loads(left[len("window.CATALOG_NAME_INDEX = "):].rstrip(";"))
+        rows = [line for line in (self.out / "files.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(data["schema"], 2)
+        self.assertEqual(len(data["entries"]), len(rows))
+        self.assertEqual(data["owners"], ["p0026", "p0065", "p0026-s01", "p0026-s02",
+                                          "p0065-s01", "p0065-s02", "p0065-s03", "p0065-s04"])
+        catalog_data = catalog(self.out)
+        self.assertEqual(catalog_data["name_index"], build_name_index.describe(data, raw))
+        self.assertEqual(catalog_data["name_index"]["rows"], catalog_data["file_index"]["count"])
+        # 归属与最终分片一致：p0065 的行归入各自子包，p0026 的旧子包也保留。
+        owner_of = {owner: i for i, owner in enumerate(data["owners"])}
+        entries = data["entries"]
+        self.assertIn([owner_of["p0065-s01"], "0.ogg"], entries)
+        self.assertIn([owner_of["p0026-s02"], "test.wav"], entries)
+        receipt = json.loads((self.out / pwa_assets.RECEIPT).read_text(encoding="utf-8"))
+        self.assertIn("name_index.js", receipt)
 
     def test_pwa_preserves_custom_worker_and_icon_across_rebuilds(self):
         self.build()
@@ -207,7 +230,8 @@ class CatalogBuildTests(unittest.TestCase):
         data = catalog(self.out)
         parts = {"p0026.js", "p0065.js"}
         pwa_assets.verify(self.out, data, parts)
-        for name in ("catalog.html", "files/p0065.js", "manifest.json", "catalog_data.js", "service-worker.js"):
+        for name in ("catalog.html", "files/p0065.js", "manifest.json", "catalog_data.js",
+                     "service-worker.js", "name_index.js"):
             with self.subTest(name=name):
                 target = self.out / name
                 original = target.read_bytes()
@@ -215,6 +239,23 @@ class CatalogBuildTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     pwa_assets.verify(self.out, data, parts)
                 target.write_bytes(original)
+
+    def test_pwa_verify_requires_declared_name_index_file_and_receipt(self):
+        self.build()
+        data = catalog(self.out)
+        parts = {"p0026.js", "p0065.js"}
+        original = (self.out / "name_index.js").read_bytes()
+        (self.out / "name_index.js").unlink()
+        with self.assertRaisesRegex(ValueError, "文件名索引"):
+            pwa_assets.verify(self.out, data, parts)
+        (self.out / "name_index.js").write_bytes(original)
+        pwa_assets.verify(self.out, data, parts)
+        receipt_path = self.out / pwa_assets.RECEIPT
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt.pop("name_index.js")
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "收据"):
+            pwa_assets.verify(self.out, data, parts)
 
     def test_pwa_unrecognized_existing_worker_is_never_adopted(self):
         worker = self.out / pwa_assets.WORKER

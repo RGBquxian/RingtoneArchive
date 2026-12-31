@@ -335,21 +335,52 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.local and path == "/index/catalog_data.js":
             # 兼容本批前生成的目录。旧版会把绝对素材路径写入 meta。
             return self.public_catalog()
+        if not self.local and path == "/index/name_index.js":
+            if not self.public_index_matches():
+                return None
         return super().send_head()
+
+    def public_index_matches(self):
+        """局域网页面携带的 v 必须等于当前目录版本；旧页面不能取到新索引。"""
+        try:
+            with open(os.path.join(self.directory, "catalog_data.js"), encoding="utf-8") as fh:
+                text = fh.read().strip()
+            prefix = "window.CATALOG = "
+            if not text.startswith(prefix) or not text.endswith(";"):
+                raise ValueError
+            version = json.loads(text[len(prefix):-1]).get("cache_version")
+        except (OSError, ValueError, AttributeError, TypeError):
+            version = None
+        supplied = urllib.parse.parse_qs(self.path.partition("?")[2]).get("v", [])
+        if not version or len(supplied) != 1 or supplied[0] != version:
+            self.send_error(409, "Catalog updated")
+            return False
+        return True
 
     def public_catalog(self):
         import io
         prefix = "window.CATALOG = "
         try:
-            with open(self.asset, encoding="utf-8") as inp:
-                original = inp.read().strip()
-            if not original.startswith(prefix):
+            with open(self.asset, "rb") as inp:
+                raw = inp.read()
+            original = raw.decode("utf-8").strip()
+            if not (original.startswith(prefix) and original.endswith(";")):
                 raise ValueError
-            data = json.loads(original[len(prefix):].removesuffix(";"))
-            data.get("meta", {}).pop("source_root", None)
-            data.get("dup_migration", {}).pop("error", None)
-            body = (prefix + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";").encode()
-        except (OSError, ValueError, TypeError, AttributeError):
+            data = json.loads(original[len(prefix):-1])
+            if not isinstance(data, dict) or not isinstance(data.get("meta"), dict):
+                raise ValueError
+            extra = data.get("dup_migration")
+            private = "source_root" in data["meta"] or (isinstance(extra, dict) and "error" in extra)
+            if private:
+                # 旧目录或含私有字段的开发目录继续脱敏重写；其摘要按本响应重新计算。
+                data["meta"].pop("source_root", None)
+                if isinstance(extra, dict):
+                    extra.pop("error", None)
+                body = (prefix + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";").encode()
+            else:
+                # 已脱敏的受管文件沿用原始字节（含结尾换行），与离线摘要保持一致。
+                body = raw
+        except (OSError, ValueError, TypeError, AttributeError, UnicodeDecodeError):
             return self.send_error(404, "Catalog unavailable")
         self.send_response(200)
         self.send_header("Content-Type", "application/javascript; charset=utf-8")
