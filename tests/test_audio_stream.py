@@ -1,6 +1,7 @@
 """只读试听。用合成条目验证 HTTP 边界、登记、切库、有限缓存和按需读取。"""
 import io
 import json
+import os
 from pathlib import Path
 import random
 import tempfile
@@ -27,8 +28,13 @@ def write_archive(path, data, *, duplicate=False):
 
 def shard_rows(site, rows):
     path = site / "index" / "files" / (ENTRY["p"] + ".js")
+    previous = path.stat().st_mtime_ns
     prefix = path.read_text(encoding="utf-8").split("]=", 1)[0] + "]="
     path.write_text(prefix + json.dumps(rows) + ";", encoding="utf-8")
+    # 连续写入可能落在同一时间戳刻度且长度相同（如 s=len 与 s=len+1），
+    # 服务端按 (ino, mtime_ns, size) 缓存分片，这里显式推进 mtime 保证失效。
+    stamp = max(path.stat().st_mtime_ns, previous + 1_000_000)
+    os.utime(path, ns=(stamp, stamp))
 
 
 def library_request(client, action, **args):
