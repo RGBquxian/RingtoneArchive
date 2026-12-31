@@ -178,6 +178,34 @@ def build_sub(p, top, ts, idx, parent_hint):
     return rec
 
 
+def keep_reviewed_hints(previous, records):
+    """保留相同父包和目录的已有提示。子包序号按文件数重排，不能单用 ID 匹配。"""
+    def identity(item):
+        return tuple(item.get(k) for k in ("package", "package_name", "brand", "dir"))
+
+    existing = {}
+    for item in previous:
+        key = identity(item)
+        if key in existing:
+            raise ValueError(f"旧拆包表的目录身份重复：{key!r}")
+        existing[key] = item
+    review = []
+    for record in records:
+        before = existing.get(identity(record))
+        if not before or not before.get("hint") or record.get("year") or record.get("year_range"):
+            continue
+        old = before["hint"]
+        proposed = record.get("hint")
+        if old == proposed:
+            continue
+        # 目录同名但素材已更换时，不能把旧日期无条件套到新素材上。
+        if any(before.get(k) != record.get(k) for k in ("audio_count", "audio_bytes", "formats")):
+            raise ValueError(f"{record['id']} 素材与年份均变化，请先核对 split_supplement.json 的 {record['dir']}")
+        record["hint"] = old
+        review.append({"id": record["id"], "dir": record["dir"], "kept": old, "proposed": proposed})
+    return review
+
+
 def main(argv=None):
     args = paths.parse_paths("对所选索引做增量拆包", argv, staging=True)
     idx = paths.load_index(args.index_dir)
@@ -261,6 +289,8 @@ def main(argv=None):
             audit.append({"id": pid, "name": p["name"], "decision": "keep",
                           "reason": reason, "tops": top_brief})
 
+    previous = paths.read_json(OUT).get("subpackages", []) if os.path.isfile(OUT) else []
+    review = keep_reviewed_hints(previous, new_subs)
     by_pkg = collections.Counter(s["package"] for s in new_subs)
     out = {
         "meta": {
@@ -275,7 +305,7 @@ def main(argv=None):
                 "剩余目录中音频数≥2 的须有≥2 个、且最大目录占比<95%；"
                 "系统APP音效/系统文件音效包默认不拆；个别包经人工核查由 FORCE_SPLIT/FORCE_KEEP 覆盖。"
                 "子包 id 形如 pXXXX-sNN（按子目录音频数降序编号），字段口径与旧索引 subpackages 相同；"
-                "子包年份提示 hint：子目录名含显式年份则 src=explicit，否则继承父包提示 src=parent。"
+                "子包年份提示 hint：子目录名含显式年份则 src=explicit，否则继承父包提示 src=parent，已有提示与重算差异列入 year_review 并保留旧值。"
                 "只读 zip 目录项，不解压、不改动原始文件。"
             ),
             "counts": {
@@ -286,6 +316,7 @@ def main(argv=None):
                 "missing_zips": len(skipped_missing),
             },
         },
+        "year_review": review,
         "subpackages": new_subs,
         "packages": upd,
         "audit": audit,
@@ -294,7 +325,7 @@ def main(argv=None):
         json.dump(out, f, ensure_ascii=False, indent=1)
     print(json.dumps({
         "unsplit": len(unsplit), "split": len(upd), "new_subs": len(new_subs),
-        "kept": len(unsplit) - len(upd),
+        "year_review": len(review), "kept": len(unsplit) - len(upd),
         "out": OUT, "bytes": os.path.getsize(OUT),
     }, ensure_ascii=False, indent=1))
     print("split packages:", ", ".join("%s(%d)" % (k, v) for k, v in by_pkg.items()))

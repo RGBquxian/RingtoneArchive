@@ -11,6 +11,7 @@
 用法：
   python tools/build_exe.py            # 打包（要求已 pip install pyinstaller）
   python tools/build_exe.py --check    # 只检查依赖与输入是否齐全，不打包
+  默认生成可发行目录和 build/ 下的输入、成品摘要。显式 --source-root 生成仅供个人使用的目录。
 
 打包内容（全部只读放进 _internal/，即 sys._MEIPASS）：
   index/                  目录页、catalog_data.js、catalog.html、files/*.js、图标、manifest、service-worker.js 等
@@ -23,7 +24,7 @@
 打包形态：PyInstaller 目录版 --onedir --windowed（双击无黑色控制台窗口；在 cmd / PowerShell 里执行子命令时入口自行 AttachConsole 附着父控制台，输出照常可见）。
 运行时（sys.frozen）：
   站点根目录 = _MEIPASS（= _internal）；数据目录 = %LOCALAPPDATA%\\RingtoneArchive\\（服务状态/日志/素材库配置/诊断报告/
-  应用窗口几何与 WebView2 用户数据）；试听音频从素材库目录只读解压（默认 D:\\铃声音效合集，可在页面服务面板 /
+  应用窗口几何与 WebView2 用户数据）；试听音频从素材库目录只读解压（公开版无配置时默认使用程序目录下的“铃声音效合集”，可在页面服务面板 /
   托盘菜单 / library 子命令里改成自己的目录，配置存数据目录的 library.json）。
   第 30 项起不再自带 ffmpeg：imageio_ffmpeg（约 100 MB）被 --exclude-module 排除，主包从约 181 MB 降到约 81 MB（实测 80.7 MB）；
   需要 amr / wma / aiff / ape / qcp 转码时，把 ffmpeg.exe 放到 <程序目录>\ffmpeg\（可选组件目录，见
@@ -32,6 +33,7 @@
 图标：index/icon-512.png → 多尺寸 .ico（16/24/32/48/64/128/256）；没有 Pillow 时跳过图标。
 """
 import argparse
+from contextlib import nullcontext
 import os
 import shutil
 import subprocess
@@ -41,14 +43,14 @@ import json
 import tempfile
 
 if __package__:
-    from . import catalog_paths as paths, release_guard as guard
+    from . import catalog_paths as paths, release_guard as guard, release_build
 else:
     import catalog_paths as paths
     import release_guard as guard
+    import release_build
 
 HERE = paths.SITE_ROOT
 TOOLS = os.path.join(HERE, "tools")
-ENTRY = os.path.join(TOOLS, "exe_entry.py")
 BUILD = os.path.join(HERE, "build")
 WORK = os.path.join(BUILD, "exe_work")
 SPEC = os.path.join(BUILD, "exe_spec")
@@ -60,12 +62,8 @@ OLD_ONEFILE = os.path.join(DIST, NAME + ".exe")    # 旧的单文件产物（第
 
 
 # 所有按需加载的本地模块都在此登记。构建、缺件检查和发布前新旧检查共用。
-HIDDEN_IMPORTS = (
-    "app_window", "serve_catalog", "catalog_access", "catalog_audio", "catalog_diag",
-    "catalog_ffmpeg", "catalog_library", "catalog_paths", "catalog_process", "catalog_qr",
-    "catalog_service", "catalog_synth", "catalog_tray", "catalog_update",
-)
-RUNTIME_SOURCES = (os.path.basename(ENTRY),) + tuple(module + ".py" for module in HIDDEN_IMPORTS)
+HIDDEN_IMPORTS = release_build.HIDDEN_IMPORTS
+RUNTIME_SOURCES = release_build.RUNTIME_SOURCES
 
 
 def check_inputs(need_pyinstaller=True, directory=None):
@@ -116,10 +114,11 @@ def _add_data(src, dest):
     return "--add-data=" + src + os.pathsep + dest
 
 
-def stage_site(directory, destination, source_root=None):
+def stage_site(directory, destination, source_root=None, *, public=False):
     """只暂存站点资源和运行时索引。原始清单、导入日志、备份均不进入安装包。"""
     # 旧目录可独立抽取白名单站点。正式构建的 check_inputs 对遗留导入报告严格报错。
     guard.check_source(directory, skip_legacy=True)
+    replacements = release_build.public_site(directory) if public else {}
     os.makedirs(destination, exist_ok=True)
     assets = list(paths.SITE_FILES)
     for folder in paths.SITE_SUBDIRS:
@@ -131,10 +130,17 @@ def stage_site(directory, destination, source_root=None):
         if source:
             target = os.path.join(destination, relative)
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copyfile(source, target)
+            if relative in replacements:
+                with open(target, "wb") as stream:
+                    stream.write(replacements[relative])
+            else:
+                shutil.copyfile(source, target)
     embed = os.path.join(destination, "embed_index.json")
     override = source_root or os.environ.get("RINGTONE_SOURCE_ROOT")
-    if override:
+    if public:
+        with open(embed, "wb") as stream:
+            stream.write(replacements["embed_index.json"])
+    elif override:
         index = paths.load_index(directory)
         index.setdefault("meta", {})["source_root"] = paths.absolute(override)
         with open(embed, "w", encoding="utf-8") as fh:
@@ -154,6 +160,15 @@ def build(directory=None, source_root=None):
         if any("PyInstaller" in x for x in missing):
             print("请先执行：python -m pip install pyinstaller")
         return 1
+    # 显式 --source-root 只生成个人目录版。普通发行忽略开发机上的环境变量。
+    public = not source_root
+    try:
+        before = release_build.capture(directory) if public else None
+        if public:
+            release_build.public_site(directory)
+    except (OSError, ValueError) as exc:
+        print("构建输入检查失败：", exc)
+        return 1
     for d in (WORK, SPEC):
         shutil.rmtree(d, ignore_errors=True)
     os.makedirs(WORK, exist_ok=True)
@@ -162,14 +177,22 @@ def build(directory=None, source_root=None):
     ico = make_ico(directory)
     # 第 28 项：--onefile → --onedir。PyInstaller 6 的 onedir 产物是 dist/RingtoneArchive/（exe + _internal/），
     # 运行时 sys._MEIPASS 指向 _internal（本脚本的 _add_data 都放进 _internal/）。
-    shutil.rmtree(APP_DIR, ignore_errors=True)
-    with tempfile.TemporaryDirectory(prefix="site-", dir=BUILD) as staged:
-        stage_site(directory, staged, source_root)
+    runtime = tempfile.TemporaryDirectory(prefix="runtime-", dir=BUILD) if public else nullcontext(TOOLS)
+    with runtime as modules, tempfile.TemporaryDirectory(prefix="site-", dir=BUILD) as staged:
+        try:
+            if public:
+                release_build.stage_runtime(modules, before)
+            stage_site(directory, staged, source_root, public=public)
+        except (OSError, ValueError, SyntaxError) as exc:
+            print("构建暂存失败：", exc)
+            return 1
+        # 输入与暂存均通过后才允许本轮编译。旧记录不能用于重新构建的成品。
+        release_build.receipt(APP_DIR).unlink(missing_ok=True)
         cmd = [
             sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
             "--name", NAME,
             "--distpath", DIST, "--workpath", WORK, "--specpath", SPEC,
-            "--paths", TOOLS,
+            "--paths", modules,
             _add_data(staged, "index"),
             *(arg for module in HIDDEN_IMPORTS for arg in ("--hidden-import", module)),
             "--exclude-module", "tkinter",
@@ -189,7 +212,7 @@ def build(directory=None, source_root=None):
         if ico:
             cmd += ["--icon", ico]
             cmd += [_add_data(ico, ".")]
-        cmd.append(ENTRY)
+        cmd.append(os.path.join(modules, "exe_entry.py"))
         print("PyInstaller:", " ".join(cmd))
         r = subprocess.run(cmd, cwd=HERE)
         if r.returncode != 0:
@@ -200,7 +223,13 @@ def build(directory=None, source_root=None):
         print("未找到产物：%s" % exe)
         return 1
     try:
-        guard.app_files(APP_DIR)
+        if public:
+            record = release_build.certify(APP_DIR, directory, before)
+            print("已记录 SHA-256：%d 项输入，%d 个程序文件。" %
+                  (len(record["inputs"]), len(record["outputs"])))
+        else:
+            guard.app_files(APP_DIR, directory)
+            print("个人目录版含指定素材路径，不生成发行记录。对外分享请去掉 --source-root 重建。")
     except (ValueError, OSError) as exc:
         print("构建产物检查失败，禁止发布：", exc)
         return 1
@@ -233,6 +262,8 @@ def main(argv=None):
     ns = paths.add_arguments(parser).parse_args(argv)
     if ns.check:
         missing = check_inputs(need_pyinstaller=True, directory=ns.index_dir)
+        if not missing and not ns.source_root:
+            guard.append_errors(missing, release_build.public_site, ns.index_dir)
         if missing:
             print("构建检查未通过：")
             for m in missing:

@@ -4,6 +4,7 @@
 用法：
   python tools/smoke_exe.py                              # 默认测 dist/RingtoneArchive/RingtoneArchive.exe
   python tools/smoke_exe.py --exe "C:\\...\\RingtoneArchive.exe"  # 安装版（安装目录里的 exe）/ 任意 onedir 产物
+  python tools/smoke_exe.py --local-only                 # 只测本机，不切换 LAN、不写自启项，不查询更新
   python tools/smoke_exe.py --keep-temp -v               # 保留临时数据目录、打印每次调用的输出
 
 默认 34 项检查（全部通过打印 `SMOKE OK 34/34`、退出码 0；任一失败打印 FAIL 明细、退出码 1）：
@@ -92,7 +93,8 @@ def run_exe(exe, args, env, timeout):
 
 def http_get(url, timeout=5.0):
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url, timeout=timeout) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()
@@ -163,9 +165,12 @@ def reg_set_run_value(value):
             winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, value)
 
 
-def build_env(tmp):
+def build_env(tmp, *, local_only=False):
     env = dict(os.environ)
     env["LOCALAPPDATA"] = tmp
+    if local_only:
+        env.update(TEMP=tmp, TMP=tmp, RINGTONE_UPDATE="0", RINGTONE_FFMPEG_OFFLINE="1",
+                   NO_PROXY="127.0.0.1,localhost")
     env["RINGTONE_NO_BROWSER"] = "1"
     env["RINGTONE_NO_MSGBOX"] = "1"
     env["RINGTONE_NO_FOLDER_DIALOG"] = "1"
@@ -184,9 +189,12 @@ def wait_until(pred, timeout=8.0, interval=0.15):
     return pred()
 
 
-def main():
+def main(argv=None):
     global VERBOSE
-    ap = argparse.ArgumentParser(description="打包产物冒烟（默认 29 项检查；隔离数据目录，不打开浏览器/窗口）")
+    RESULTS.clear()
+    ap = argparse.ArgumentParser(description="打包产物冒烟（默认 34 项检查，隔离数据目录，不打开浏览器或窗口）")
+    ap.add_argument("--local-only", action="store_true",
+                    help="只测本机，跳过 LAN 切换与自启写入，禁用在线更新，临时文件放在项目 .workbuddy/ 内")
     ap.add_argument("--exe", default=DEFAULT_EXE, help="要测的 RingtoneArchive.exe（默认 %s）" % DEFAULT_EXE)
     ap.add_argument("--timeout", type=float, default=90.0, help="单次调用超时秒数（默认 90）")
     ap.add_argument("--keep-temp", action="store_true", help="保留临时数据目录（排查用）")
@@ -194,15 +202,18 @@ def main():
     # 不指定时让被测 EXE 读取自带的运行时索引，避免误测开发目录。
     paths.add_arguments(ap)
     ap.set_defaults(index_dir=None)
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     VERBOSE = args.verbose
     timeout = args.timeout
     exe = os.path.abspath(args.exe)
 
     check("exe 存在：%s" % exe, os.path.isfile(exe))
 
-    tmp = tempfile.mkdtemp(prefix="ringtone_smoke_")
-    env = build_env(tmp)
+    if args.local_only:
+        os.makedirs(paths.DATA_DIR, exist_ok=True)
+        print("[LOCAL] 仅本机，跳过 LAN 开启、LAN 关闭和自启项读写往返。仅查询自启状态。")
+    tmp = tempfile.mkdtemp(prefix="ringtone_smoke_", dir=paths.DATA_DIR if args.local_only else None)
+    env = build_env(tmp, local_only=args.local_only)
     env.pop("RINGTONE_INDEX_DIR", None)
     env.pop("RINGTONE_SOURCE_ROOT", None)
     if args.index_dir:
@@ -214,7 +225,7 @@ def main():
     data_dir = os.path.join(tmp, "RingtoneArchive")
     state_path = os.path.join(data_dir, "catalog_service.json")
     tray_path = os.path.join(data_dir, "catalog_tray.json")
-    orig_run = reg_get_run_value()
+    orig_run = None if args.local_only else reg_get_run_value()
     t_start = time.time()
 
     def state():
@@ -277,10 +288,16 @@ def main():
         code, _ = http_get(base_url() + "/__status")
         check("restart 后服务仍在线", code == 200, "code=%s" % code)
 
-        rc, out, err = run_exe(exe, ["lan", "on"], env, timeout)
-        check("lan on rc=0 且状态为 lan", rc == 0 and state().get("mode") == "lan", "rc=%s mode=%s" % (rc, state().get("mode")))
-        rc, out, err = run_exe(exe, ["lan", "off"], env, timeout)
-        check("lan off rc=0 且状态恢复 local", rc == 0 and state().get("mode") == "local", "rc=%s mode=%s" % (rc, state().get("mode")))
+        if args.local_only:
+            current = state()
+            check("默认启动与重启均只监听本机",
+                  all(item.get("mode") == "local" and item.get("host") == "127.0.0.1"
+                      for item in (st, current)))
+        else:
+            rc, out, err = run_exe(exe, ["lan", "on"], env, timeout)
+            check("lan on rc=0 且状态为 lan", rc == 0 and state().get("mode") == "lan", "rc=%s mode=%s" % (rc, state().get("mode")))
+            rc, out, err = run_exe(exe, ["lan", "off"], env, timeout)
+            check("lan off rc=0 且状态恢复 local", rc == 0 and state().get("mode") == "local", "rc=%s mode=%s" % (rc, state().get("mode")))
 
         # ---------- D 停止面 ----------
         stop_svc_pid, stop_tray_pid, stop_port = state().get("pid"), tray_pid(), int(state().get("port") or 8765)
@@ -330,13 +347,14 @@ def main():
 
         rc, out, err = run_exe(exe, ["autostart", "status"], env, timeout)
         check("autostart status rc=0 且输出开机自启状态", rc == 0 and "开机自启：" in out, "rc=%s" % rc)
-        rc1, out1, err1 = run_exe(exe, ["autostart", "on"], env, timeout)
-        expect_cmd = '"%s" --tray' % exe
-        on_ok = rc1 == 0 and reg_get_run_value() == expect_cmd
-        rc2, out2, err2 = run_exe(exe, ["autostart", "off"], env, timeout)
-        off_ok = rc2 == 0 and reg_get_run_value() is None
-        check("autostart on/off 写读删 Run 项", on_ok and off_ok,
-              "on rc=%s val=%r; off rc=%s val=%r" % (rc1, reg_get_run_value() if not on_ok else expect_cmd, rc2, reg_get_run_value()))
+        if not args.local_only:
+            rc1, out1, err1 = run_exe(exe, ["autostart", "on"], env, timeout)
+            expect_cmd = '"%s" --tray' % exe
+            on_ok = rc1 == 0 and reg_get_run_value() == expect_cmd
+            rc2, out2, err2 = run_exe(exe, ["autostart", "off"], env, timeout)
+            off_ok = rc2 == 0 and reg_get_run_value() is None
+            check("autostart on/off 写读删 Run 项", on_ok and off_ok,
+                  "on rc=%s val=%r; off rc=%s val=%r" % (rc1, reg_get_run_value() if not on_ok else expect_cmd, rc2, reg_get_run_value()))
     finally:
         # 只通过验证实例身份的命令清理。失败保留现场，禁止凭临时文件里的 PID 强停。
         try:
@@ -348,10 +366,10 @@ def main():
             check("退出并清理测试进程", False, str(exc))
             args.keep_temp = True
         try:
-            if reg_get_run_value() != orig_run:
+            if not args.local_only and reg_get_run_value() != orig_run:
                 reg_set_run_value(orig_run)
         except Exception as exc:
-            print("WARN: 恢复开机自启注册表失败：%s" % exc)
+            check("恢复开机自启注册表", False, str(exc))
         if args.keep_temp:
             print("临时数据目录保留：%s" % tmp)
         else:

@@ -404,15 +404,7 @@ def to_png_bytes(matrix, module=8, quiet=4, dark=(15, 23, 42), light=(255, 255, 
     return buf.getvalue()
 
 
-def default_text():
-    if __package__:
-        from . import catalog_service
-    else:
-        import catalog_service
-    return catalog_service.lan_url()
-
-
-def main():
+def main(argv=None):
     if __package__:
         from . import catalog_paths as paths
     else:
@@ -421,8 +413,11 @@ def main():
     parser.add_argument("--text", default="", help="二维码内容；缺省用当前局域网访问地址")
     parser.add_argument("--svg", default="", help="把 SVG 保存到该路径")
     parser.add_argument("--png", default="", help="把 PNG 保存到该路径（需要 Pillow，仅命令行可选）")
-    ns = paths.add_arguments(parser).parse_args()
-    text = ns.text or default_text()
+    ns = paths.add_arguments(parser).parse_args(argv)
+    text = ns.text  # 编码函数只接收显式地址；命令行入口再解析当前局域网地址
+    if not text:
+        import catalog_service
+        text = catalog_service.lan_url()
     if not text:
         parser.error("请先开启局域网模式，或传入 --text")
     if len(text.encode("utf-8")) > 120:

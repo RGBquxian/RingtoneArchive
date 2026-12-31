@@ -22,22 +22,24 @@ ROOT = paths.SITE_ROOT
 REQUIRED = [
     "README.md", "LICENSE", "NOTICE.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
     "templates/catalog_template.html", "templates/catalog.css", "templates/catalog.js",
-    "tools/ci_check.py", "tools/exe_entry.py", "tools/serve_catalog.py", "tools/build_catalog.py",
+    "tools/ci_check.py", "tools/exe_entry.py", "tools/serve_catalog.py", "tools/build_catalog.py", "tools/pwa_assets.py",
+    "tools/release_manifest.py", "tools/catalog_references.py", "tools/import_package.py", "tools/import_recovery.py",
     "tools/build_index.py", "tools/catalog_access.py", "tools/catalog_audio.py", "tools/catalog_process.py", "tools/catalog_paths.py", "tools/legacy/_config.py",
     "tests/fixtures/mini_catalog.py", "tests/test_portability.py",
     "tools/validate_catalog.py", "tools/smoke_exe.py", "tools/catalog_update.py", "tools/catalog_ffmpeg.py",
-    "tools/release_guard.py", "tools/installer.iss", "tools/inno/ChineseSimplified.isl",
+    "tools/release_guard.py", "tools/release_build.py", "tools/installer.iss", "tools/inno/ChineseSimplified.isl",
+    "tools/inno/legacy-files.json",
     ".github/workflows/ci.yml",
 ] + ["templates/pwa/" + name for name in paths.STATIC_FILES]
 
-# 模板占位符：模板必须包含，build_catalog.py 必须替换（两边一致，防止改名漏改）
-TEMPLATE_PLACEHOLDERS = ["/*__CSS__*/", "/*__JS__*/", "__GENERATED_AT__"]
+# 模板占位符：模板必须包含，pwa_assets.py 必须替换（两边一致，防止改名漏改）
+TEMPLATE_PLACEHOLDERS = ["/*__CSS__*/", "/*__JS__*/", "__GENERATED_AT__", "__CATALOG_VERSION__"]
 
 
 def check_templates_sync(errors):
     """模板占位符与构建脚本替换是否一致；CSS 花括号是否配对。只在模板/构建脚本存在时检查。"""
     tpl_path = os.path.join(ROOT, "templates", "catalog_template.html")
-    build_path = os.path.join(ROOT, "tools", "build_catalog.py")
+    build_path = os.path.join(ROOT, "tools", "pwa_assets.py")
     css_path = os.path.join(ROOT, "templates", "catalog.css")
     if os.path.isfile(tpl_path) and os.path.isfile(build_path):
         tpl = open(tpl_path, encoding="utf-8").read()
@@ -46,7 +48,7 @@ def check_templates_sync(errors):
             if ph not in tpl:
                 errors.append("模板缺少占位符 %s（templates/catalog_template.html）" % ph)
             if ('"%s"' % ph) not in build and ("'%s'" % ph) not in build:
-                errors.append("build_catalog.py 未替换占位符 %s" % ph)
+                errors.append("pwa_assets.py 未替换占位符 %s" % ph)
     if os.path.isfile(css_path):
         css = open(css_path, encoding="utf-8").read()
         if css.count("{") != css.count("}"):

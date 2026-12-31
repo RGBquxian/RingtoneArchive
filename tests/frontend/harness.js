@@ -7,20 +7,8 @@ const vm = require('node:vm');
 
 const filename = path.resolve(__dirname, '../../templates/catalog.js');
 const source = fs.readFileSync(filename, 'utf8');
-// 只在测试进程里替换闭包末尾的页面启动序列。所有待测函数均来自原模板。
-const startup = source.lastIndexOf('\n  readHash();');
-assert(startup > 0, 'catalog.js 启动位置已变更，请检查测试入口');
-const script = new vm.Script(source.slice(0, startup) + [
-  'playFile = capturePlay; notify = captureNotice;',
-  'window.api = { S, FILE_BY_PKG, filtered, readHash, writeHash, flushHash,',
-  '  getFilteredFiles, renderAnalysis, playPackage, exportCurrent, exportMarkdown, servicePost, audioUrl,',
-  '  csvCell, mergePlanCsv, intakeManifestCsv, exportFavoritesCsv, qmExportCsv,',
-  '  setQualityMark(key) { QM[key] = {mark: "keep"}; },',
-  '  backupParse, backupMerge, backupReplace, bindBackupPanel,',
-  '  intakeBuildManifest, intakeCommandsPs1, setService(data) { LOCAL_SERVICE_DATA = data; },',
-  '  setBackup(parsed) { BK_PENDING = {parsed}; } };',
-  '})();'
-].join('\n'), {filename});
+// 模板在 CommonJS 环境下导出内部函数并跳过 boot()；浏览器页面照常启动，不暴露任何全局 API。
+const script = new vm.Script(source, {filename});
 
 function fixture() {
   return {
@@ -47,6 +35,7 @@ function load(hash = '', options = {}) {
     if (!elements.has(id)) {
       elements.set(id, {
         value: '', classList: {contains: () => false},
+        setAttribute(name, value) { this[name] = String(value); },
         addEventListener(type, listener) { this[type] = listener; },
         click() {}
       });
@@ -61,9 +50,14 @@ function load(hash = '', options = {}) {
   };
   const setTimeout = () => 1;
   const window = {CATALOG: fixture(), confirm: () => true, setTimeout, addEventListener() {}};
+  const moduleObj = {exports: {}};
   script.runInNewContext({
+    module: moduleObj,
     window, localStorage, location, fetch: options.fetch, URLSearchParams, Blob, setTimeout, clearTimeout() {},
-    navigator: {}, document: {getElementById: element, createElement: element, body: {appendChild() {}, removeChild() {}}},
+    navigator: {}, document: {getElementById: element,
+      querySelector: selector => selector === '#audio-player' ? options.audio : null,
+      createElement: tag => tag === 'script' ? {remove() {}} : element(tag),
+      head: {appendChild: options.onScript}, body: {appendChild() {}, removeChild() {}}},
     URL: {
       createObjectURL(blob) { downloads.push(blob); return 'blob:unit-test'; },
       revokeObjectURL() {}
@@ -80,9 +74,11 @@ function load(hash = '', options = {}) {
     {sp: 'p0026-s01', d: 'DEXP Larus S3/Alarm tones', n: 'other.ogg', e: 'ogg', s: 150},
     {sp: 'p0026-s01', d: 'DEXP Larus S3/System', n: 'system.mp3', e: 'mp3', s: 110}
   ].map(f => ({p: 'p0026', ...f}));
-  window.api.FILE_BY_PKG.p0026 = rows;
-  window.api.readHash();
-  return {...window.api, catalog: window.CATALOG, rows, location, element, data, localStorage, downloads, played, notices};
+  const api = moduleObj.exports;
+  assert.ok(api && typeof api.readHash === 'function', 'catalog.js 未导出测试入口');
+  api.FILE_BY_PKG.p0026 = rows;
+  api.readHash();
+  return {...api, catalog: window.CATALOG, rows, location, element, data, localStorage, downloads, played, notices};
 }
 
 module.exports = load;

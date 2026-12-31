@@ -1,101 +1,111 @@
-const CACHE_NAME = "ringtone-archive-shell-v11";
-// 第 7 项（后续）：文件清单分片（files/pXXXX.js）运行时缓存上限。
-// 1110 个分片合计约 16 MB，这里只保留最近写入的 480 个（约 6～7 MB），超出的按写入顺序淘汰最早的。
+// build_catalog.py 根据实际发布的字节注入版本和 SHA-256。
+const VERSION = "__CATALOG_VERSION__";
+const DIGESTS = /*__ASSET_DIGESTS__*/{};
+const SCOPE = new URL(self.registration.scope);
+const PREFIX = "ringtone-archive:" + encodeURIComponent(SCOPE.href) + ":";
+const CACHE_NAME = PREFIX + VERSION;
 const FILES_CACHE_MAX = 480;
-self.addEventListener("message", event => {
-  if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
-});
-const APP_SHELL = [
-  "./",
-  "./catalog.html",
-  "./catalog_data.js",
-  "./manifest.json",
-  "./icon.svg",
-  "./icon-192.png",
-  "./icon-512.png",
-  "./icon-maskable-512.png"
-];
+const SHELL = ["catalog.html", "catalog_data.js", "manifest.json", "icon.svg",
+               "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
+const SHARD = /^files\/p[0-9]{4,}\.js$/;
+const COVER = /^covers\/(?:brand|family|kind)-[a-z0-9]+(?:-[a-z0-9]+)*\.webp$/;
+
+function keyFor(name) {
+  const url = new URL(name, SCOPE);
+  if (name === "catalog_data.js" || SHARD.test(name)) url.searchParams.set("v", VERSION);
+  return url.href;
+}
+
+function unavailable(status = 503) {
+  return new Response("", {status, headers: {"Cache-Control": "no-store"}});
+}
+
+function checkedRequest(name) {
+  // 即使站点已换版，旧页面也不能把新分片缓存到旧目录。
+  if (!DIGESTS[name]) throw new Error("Missing asset digest: " + name);
+  return new Request(keyFor(name), {cache: "no-store", mode: "same-origin",
+                                    redirect: "error", integrity: "sha256-" + DIGESTS[name]});
+}
 
 self.addEventListener("install", event => {
-  // 第 31 步（清单第 12 项）：升级时不再在 install 里自动 skipWaiting，
-  // 让新 SW 停在 waiting 状态，由页面提示「立即更新」后 postMessage SKIP_WAITING 再切换；
-  // 首次安装没有旧 SW 接管，会照常直接激活并由 activate 里的 clients.claim() 接管。
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));
+  // addAll 整批写入。下载中断或摘要不符会使安装失败，原活动版本继续工作。
+  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL.map(checkedRequest))));
 });
+
+self.addEventListener("message", event => {
+  if (event.data && event.data.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting());
+});
+
+function superseded(key) {
+  if (SCOPE.pathname === "/index/" && key === "ringtone-archive-shell-v11") return true;
+  return key !== CACHE_NAME && key.startsWith(PREFIX) && /^[0-9a-f]{24}$/.test(key.slice(PREFIX.length));
+}
 
 self.addEventListener("activate", event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const installed = await Promise.all(SHELL.map(name => cache.match(keyFor(name))));
+    if (installed.some(value => !value)) throw new Error("Incomplete catalog shell");
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(superseded).map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
-function isFreshAsset(url) {
-  return url.pathname.endsWith("/") || url.pathname.endsWith("/catalog.html") || url.pathname.endsWith("/catalog_data.js") || url.pathname.endsWith("/service-worker.js");
-}
-
-// 第 7 项（后续）：按包拆分的文件清单分片，例如 /index/files/p0035.js
-function isFilesAsset(url) {
-  return url.pathname.includes("/files/") && url.pathname.endsWith(".js");
-}
-
-function isCachedFileRequest(req) {
-  try {
-    return isFilesAsset(new URL(req.url));
-  } catch (e) {
-    return false;
-  }
-}
-
-// 缓存键只用同源「路径」：忽略查询串，避免同一分片因 ?v= 之类的参数重复占位
-function filesCacheKey(url) {
-  return new Request(url.origin + url.pathname);
-}
-
-// 只淘汰 /files/ 分片，APP_SHELL 的页面与图标条目始终保留
-function pruneFilesCache(cache) {
-  return cache.keys().then(keys => {
-    const fileKeys = keys.filter(isCachedFileRequest);
-    const extra = fileKeys.length - FILES_CACHE_MAX;
-    if (extra <= 0) return 0;
-    return Promise.all(fileKeys.slice(0, extra).map(req => cache.delete(req))).then(() => extra);
+async function prune(cache) {
+  const files = (await cache.keys()).filter(req => {
+    const path = new URL(req.url).pathname;
+    return path.startsWith(SCOPE.pathname) && SHARD.test(path.slice(SCOPE.pathname.length));
   });
+  const excess = files.length - FILES_CACHE_MAX;
+  if (excess > 0) await Promise.all(files.slice(0, excess).map(req => cache.delete(req)));
 }
 
-function filesCachePut(cache, request, response) {
-  return cache.put(request, response).then(() => pruneFilesCache(cache)).catch(() => 0);
+async function asset(name) {
+  const key = keyFor(name);
+  let cache;
+  try {
+    cache = await caches.open(CACHE_NAME);
+    const saved = await cache.match(key);
+    if (saved) return saved;
+  } catch (_) { /* 存储不可用时仍可联网读取。 */ }
+  try {
+    const request = COVER.test(name) ? new Request(key, {redirect: "error", mode: "same-origin"})
+                                    : checkedRequest(name);
+    const response = await fetch(request);
+    if (cache && response.status === 200 && response.type !== "opaque") {
+      try {
+        await cache.put(key, response.clone());
+        if (SHARD.test(name)) await prune(cache);
+      } catch (_) { /* 配额不足时仍返回已取得的响应。 */ }
+    }
+    return response;
+  } catch (_) {
+    return unavailable();
+  }
 }
 
 self.addEventListener("fetch", event => {
-  const request = event.request;
-  const url = new URL(request.url);
-  // 所有服务接口（含管理凭据和一次性配对链接）均不得进入离线缓存。
-  if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/__")) return;
-  if (isFilesAsset(url)) {
-    // 第 7 项（后续）：文件清单分片走网络优先并写入运行时缓存；离线或请求失败时回退到已缓存的分片。
-    // 网络优先保证目录重建后分片内容与 catalog_data.js 一致；从没访问过的包在离线下返回 503，由页面显示「文件清单加载失败」。
-    const cacheKey = filesCacheKey(url);
-    event.respondWith(fetch(request).then(response => {
-      if (response && response.status === 200 && response.type === "basic") {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then(cache => filesCachePut(cache, cacheKey, copy));
-      }
-      return response;
-    }).catch(() => caches.open(CACHE_NAME).then(cache => cache.match(cacheKey)).then(cached => cached || new Response("", { status: 503, statusText: "offline" }))));
+  const req = event.request;
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== SCOPE.origin || url.pathname.startsWith("/__") ||
+      !url.pathname.startsWith(SCOPE.pathname) || req.headers.has("Range")) return;
+  const name = url.pathname.slice(SCOPE.pathname.length);
+  if (req.mode === "navigate" && (!name || name === "catalog.html")) {
+    event.respondWith(asset("catalog.html"));
     return;
   }
-  if (isFreshAsset(url)) {
-    // 页面与数据走网络优先：保证模板更新及时生效，离线时回退缓存
-    event.respondWith(fetch(request).then(response => {
-      if (response && response.status === 200) {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
-      }
-      return response;
-    }).catch(() => caches.match(request).then(cached => cached || caches.match("./catalog.html"))));
+  if (name === "catalog_data.js" || SHARD.test(name)) {
+    if (url.searchParams.get("v") !== VERSION) {
+      event.respondWith(Promise.resolve(unavailable(409)));
+      return;
+    }
+    if (!DIGESTS[name]) {
+      event.respondWith(Promise.resolve(unavailable(404)));
+      return;
+    }
+  } else if (!(SHELL.includes(name) && name !== "catalog.html") && !COVER.test(name)) {
     return;
   }
-  event.respondWith(caches.match(request).then(cached => cached || fetch(request).then(response => {
-    if (!response || response.status !== 200 || response.type === "opaque") return response;
-    const copy = response.clone();
-    caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
-    return response;
-  }).catch(() => caches.match("./catalog.html"))));
+  event.respondWith(asset(name));
 });

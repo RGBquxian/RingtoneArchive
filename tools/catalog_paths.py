@@ -143,20 +143,20 @@ def source_root(value=None, *, directory=None, meta=None, library_file=None):
     return source_override(value, library_file=library_file) or default_source(directory, meta)
 
 
-def add_arguments(parser, *, root_alias=False):
+def add_arguments(parser, *, root_alias=False, staging=False):
     parser.add_argument("--index-dir", type=absolute, default=index_dir(),
                         help="原始索引和目录产物所在目录（默认项目内 index/）")
     aliases = ["--root"] if root_alias else []
     parser.add_argument("--source-root", *aliases, type=absolute,
                         help="ZIP 素材库目录（优先于个人设置与索引默认值）")
+    if staging:
+        # 仅供入库候选构建使用。元数据始终登记最终路径，只有读取该包时才重定向。
+        parser.add_argument("--staged-package", nargs=2, type=absolute, help=argparse.SUPPRESS)
     return parser
 
 
 def parse_paths(description, argv=None, *, staging=False):
-    parser = add_arguments(argparse.ArgumentParser(description=description))
-    if staging:
-        # 仅供入库候选构建使用。元数据始终登记最终路径，只有读取该包时才重定向。
-        parser.add_argument("--staged-package", nargs=2, type=absolute, help=argparse.SUPPRESS)
+    parser = add_arguments(argparse.ArgumentParser(description=description), staging=staging)
     return parser.parse_args(argv)
 
 

@@ -13,6 +13,34 @@ SESSION_SECONDS = 8 * 3600
 PAIR_SECONDS = 600
 
 
+def _user_sid():
+    """取当前进程的 Windows 用户 SID，不依赖账户名或所有者别名的解释。"""
+    import ctypes as c
+    adv = c.WinDLL("advapi32", use_last_error=True)
+    kernel = c.WinDLL("kernel32", use_last_error=True)
+    token, length = c.c_void_p(), c.c_ulong()
+    # GetCurrentProcess() 的伪句柄为 -1。TOKEN_QUERY = 8，TokenUser = 1。
+    if not adv.OpenProcessToken(c.c_void_p(-1), 8, c.byref(token)):
+        raise c.WinError(c.get_last_error())
+    try:
+        adv.GetTokenInformation(token, 1, None, 0, c.byref(length))
+        if length.value < c.sizeof(c.c_void_p):
+            raise c.WinError(c.get_last_error())
+        info = c.create_string_buffer(length.value)
+        if not adv.GetTokenInformation(token, 1, info, len(info), c.byref(length)):
+            raise c.WinError(c.get_last_error())
+        # TOKEN_USER 的首字段为 SID_AND_ATTRIBUTES.Sid，其缓冲区由 info 持有。
+        sid = c.c_wchar_p()
+        if not adv.ConvertSidToStringSidW(c.c_void_p.from_buffer(info), c.byref(sid)):
+            raise c.WinError(c.get_last_error())
+        try:
+            return sid.value
+        finally:
+            kernel.LocalFree(sid)
+    finally:
+        kernel.CloseHandle(token)
+
+
 def _owner_only(filename):
     if os.name != "nt":
         os.chmod(filename, 0o600)
@@ -22,7 +50,7 @@ def _owner_only(filename):
     adv = c.WinDLL("advapi32", use_last_error=True)
     desc = c.c_void_p()
     if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            "D:P(A;;FA;;;OW)", 1, c.byref(desc), None):
+            f"D:P(A;;FA;;;{_user_sid()})", 1, c.byref(desc), None):
         raise c.WinError(c.get_last_error())
     try:
         if not adv.SetFileSecurityW(str(filename), c.c_uint32(0x80000004), desc):

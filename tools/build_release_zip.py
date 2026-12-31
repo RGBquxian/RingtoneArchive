@@ -7,7 +7,7 @@
   python tools/build_release_zip.py --out <路径.zip> # 指定输出路径（可选）
 
 zip 结构（解压后只有一个同名顶层文件夹，不散落文件）：
-  RingtoneArchive-v1.0.0-win64/
+  RingtoneArchive-v<版本>-win64/
     RingtoneArchive.exe     主程序（原样存储，不二次压缩）
     _internal/              onedir 运行库 + 站点资源（index/、webview2/、图标等；必须与 exe 放在同一目录）
     使用说明.txt            给使用者看的说明（UTF-8 带 BOM + CRLF，记事本可直接打开）
@@ -29,11 +29,11 @@ import time
 import zipfile
 
 if __package__:
-    from . import catalog_paths as paths, release_guard as guard, build_exe
+    from . import catalog_paths as paths, release_guard as guard, release_build
 else:
     import catalog_paths as paths
     import release_guard as guard
-    import build_exe
+    import release_build
 
 HERE = paths.SITE_ROOT
 TOOLS = os.path.join(HERE, "tools")
@@ -46,7 +46,7 @@ INTERNAL = os.path.join(APP_DIR, "_internal")
 ENTRY = os.path.join(TOOLS, "exe_entry.py")
 EXE_NAME = "RingtoneArchive.exe"
 README_NAME = "使用说明.txt"
-SUMS_NAME = "SHA256SUMS.txt"
+SUMS_NAME = guard.SUMS_NAME
 
 # (源文件, zip 内相对路径)：截图素材取自 .workbuddy/shots/（第 25 项还会另做帖子用素材，这里只选 4 张代表性界面）
 SHOTS = [
@@ -96,8 +96,8 @@ README_TEMPLATE = """===========================================================
        RingtoneArchive.exe stop
      （「关闭窗口」只是收起到托盘；要让托盘图标和服务完全退出请用上面的方法）
 
-  首次运行若出现 Windows SmartScreen 提示（程序未做代码签名），
-  点「更多信息」→「仍要运行」即可。
+  首次运行前，核对下载来源、版本和发布清单中的 SHA-256。
+  若出现系统警告，请先确认文件可信。
 
 【三、试听需要的素材库目录】
 
@@ -105,7 +105,7 @@ README_TEMPLATE = """===========================================================
   「试听」是按需从素材库目录里的 zip 现场解压音频，所以需要一个
   包含各品牌子文件夹的素材库根目录。
 
-  · 默认素材库取自随包索引，可用服务命令 --source-root 指定本次路径。
+  · 在本机服务面板选择你自己的素材库。程序不分发音频。
     试听只读解压，不改动或删除文件。
   · 素材库不在默认位置（或没有这个目录）：
       页面右上角状态灯 → 服务面板 →「素材库目录（试听来源）」
@@ -117,22 +117,22 @@ README_TEMPLATE = """===========================================================
   · 换目录不需要重启服务，下次试听即生效；配置写在数据目录
     %LOCALAPPDATA%\\RingtoneArchive\\library.json，换浏览器也仍然生效。
   · 想恢复默认：服务面板「恢复默认」或 RingtoneArchive.exe library auto。
-  · 老式铃声：mid / imy / mxmf / mmf 由内置合成器直接合成，不需要 ffmpeg；
-    amr / wma / aiff / ape / qcp（约 3%）需要 ffmpeg 转码。第 30 项起主包不再自带
-    ffmpeg（主包小约 100 MB）：需要这 6 类格式时，自行下载 Windows 版 ffmpeg，
-    把 ffmpeg.exe 放到 程序目录\\ffmpeg\\ 或 %LOCALAPPDATA%\\RingtoneArchive\\ffmpeg\\
-    （或安装 ffmpeg 加入 PATH / 设环境变量 RINGTONE_FFMPEG=<ffmpeg.exe 路径>）即可；
-    缺 ffmpeg 时其余 97% 照常试听，页面会提示「需要 ffmpeg 转码」。
+  · MIDI、iMelody、MXMF 和 MMF 由内置合成器处理。
+    AMR、WMA、AIFF、AIF、APE、QCP 转码需要可选的 FFmpeg。
+    本机服务面板可安装托管组件，程序核对版本、长度与 SHA-256。
+    手动安装可放在 程序目录\\ffmpeg\\ 或 %LOCALAPPDATA%\\RingtoneArchive\\ffmpeg\\。
+    移除操作只删除收据与内容匹配的托管副本。外部组件只能停用或重新启用。
+    未安装 FFmpeg 时，仍可浏览目录、播放原生音频并使用内置合成器。
 
 【四、手机扫码访问（局域网模式）】
 
-  1. 电脑与手机连同一个 Wi-Fi。
-  2. 托盘右键 →「开启局域网模式」，再点「显示手机访问二维码」；
-     （或页面状态灯 → 服务面板 → 打开「局域网模式」后直接看二维码）
-  3. 手机相机 / 浏览器扫一扫，打开后即可在手机上浏览、试听。
-  4. 用完建议关闭局域网模式（托盘右键或服务面板）。
-  注意：局域网模式下同一 Wi-Fi 下的设备都能访问本机这个页面
-       （页面内容为本地静态目录与试听服务，不涉及账号/密码）。
+  1. 将手机和电脑接入同一可信局域网，用电脑打开服务面板。
+  2. 开启局域网模式并显示手机访问二维码。配对码 10 分钟内有效，只能使用一次。
+  3. 用手机浏览器扫码配对，允许会话 Cookie。手机会话最长 8 小时，只读浏览与试听。
+  4. 管理操作仅限本机。另一台设备需要新二维码，出现 403 时请回到电脑重新取码。
+  5. 使用完毕关闭局域网模式，已有手机会话随即撤销。
+  配对地址和二维码含临时凭据，请勿转发或公开截图。
+
 
 【五、常用命令（在 cmd / PowerShell 里执行）】
 
@@ -196,8 +196,8 @@ README_TEMPLATE = """===========================================================
     %LOCALAPPDATA%\\RingtoneArchive\\ 即可。
   · 移动 exe 位置后，开机自启项需要重新执行一次 autostart on。
   · 删除整个文件夹即可卸载（如开过开机自启，先执行 autostart off）。
-  · 第 30 项起 ffmpeg 为可选组件：不再随包，放到 程序目录\\ffmpeg\\ 或
-    %LOCALAPPDATA%\\RingtoneArchive\\ffmpeg\\ 即启用（不放入也不影响其余功能）。
+  · 切换素材库、诊断、下载或管理组件都只能在电脑上操作。
+    请勿把服务状态文件、浏览器 Cookie 或配对码附在反馈中。
 
 【九、版本信息】
 
@@ -267,34 +267,7 @@ def sha256_file(path):
 
 
 # 和 PyInstaller 使用同一份源文件清单；构建期的 catalog_fp、release_guard 等不进入 EXE。
-BUNDLED_SOURCES = build_exe.RUNTIME_SOURCES
-
-
-def src_newest(directory=None):
-    """返回 (mtime, 路径) 中最新的「会打进 exe 的源码」时间（见 BUNDLED_SOURCES 与 templates/、index/ 入口产物）。"""
-    INDEX = paths.index_dir(directory)
-    newest = (0.0, "")
-    cands = [os.path.join(TOOLS, f) for f in BUNDLED_SOURCES]
-    cands += [os.path.join(HERE, "templates", f) for f in
-              ("catalog.js", "catalog.css", "catalog_template.html")]
-    cands += [os.path.join(INDEX, "catalog.html"), os.path.join(INDEX, "catalog_data.js"),
-              os.path.join(INDEX, "service-worker.js")]
-    for p in cands:
-        try:
-            t = os.path.getmtime(p)
-        except OSError:
-            continue
-        if t > newest[0]:
-            newest = (t, p)
-    return newest
-
-
-def warn_stale(directory=None):
-    if not os.path.isfile(EXE):
-        return
-    newest_t, newest_p = src_newest(directory)
-    if newest_t > os.path.getmtime(EXE):
-        print("提示：exe 比部分源码旧（最新：%s），发布前请重新构建。" % newest_p)
+BUNDLED_SOURCES = release_build.RUNTIME_SOURCES
 
 
 def shot_src(name):
@@ -319,8 +292,7 @@ def check_inputs(directory=None):
     for name, _arc in SHOTS:
         if shot_src(name) is None:
             missing.append(os.path.join(SHOTS_DIR, name) + "（截图素材；也可放 dist/.workbuddy/shots/ 同名文件）")
-    guard.append_errors(missing, guard.check_source, paths.index_dir(directory))
-    guard.append_errors(missing, guard.app_files, APP_DIR)
+    guard.append_errors(missing, release_build.verify, APP_DIR, paths.index_dir(directory))
     return missing
 
 
@@ -427,7 +399,6 @@ def build(out_path=None, quiet=False, directory=None):
     version = app_version()
     exe_stat = os.stat(EXE)
     exe_sha = sha256_file(EXE)
-    warn_stale(directory)
     top = "RingtoneArchive-v%s-win64" % version
     out = os.path.abspath(out_path) if out_path else os.path.join(DIST, top + ".zip")
     out_dir = os.path.dirname(out)
@@ -492,7 +463,11 @@ def build(out_path=None, quiet=False, directory=None):
             _add_bytes(zf, top + "/" + SUMS_NAME, sums, exe_dt)
         expected = {EXE_NAME} | {rel for _, rel, _ in internal}
         extras = {README_NAME, SUMS_NAME} | {arc for _, arc in SHOTS}
-        guard.check_archive(tmp, top, expected, extras)
+        archived = guard.check_archive(tmp, top, expected, extras)
+        verified = release_build.verify(APP_DIR, paths.index_dir(directory))
+        packaged = {name: archived[name] for name in expected}
+        if verified != packaged:
+            raise guard.UnsafeRelease("绿色 ZIP 内容与构建记录不一致，保留上次成品")
         os.replace(tmp, out)
     except PermissionError as exc:
         try:
@@ -517,7 +492,8 @@ def build(out_path=None, quiet=False, directory=None):
         with open(sha_file, "w", encoding="utf-8", newline="\r\n") as fh:
             fh.write("%s  %s\n" % (zip_sha, os.path.basename(out)))
     except OSError as exc:
-        print("（提示：写入 %s 失败，忽略：%s）" % (sha_file, exc))
+        print("无法写入校验文件 %s，禁止发布：%s" % (sha_file, exc))
+        return 1
 
     if not quiet:
         print("分享包已生成：%s" % out)
@@ -539,7 +515,6 @@ def main(argv=None):
     ns = paths.add_arguments(parser).parse_args(argv)
     directory = ns.index_dir
     if ns.check:
-        warn_stale(directory)
         missing = check_inputs(directory)
         if missing:
             print("构建检查未通过：")
@@ -548,6 +523,7 @@ def main(argv=None):
             return 1
         version = app_version()
         exe_stat = os.stat(EXE)
+        print("构建输入与目录版 SHA-256 一致，清单外文件 0。")
         print("输入齐全：%s（v%s，%s 字节，修改于 %s）；4 张截图素材齐全；索引统计可读。"
               % (EXE_NAME, version, _fmt_int(exe_stat.st_size), time.strftime("%Y-%m-%d %H:%M", time.localtime(exe_stat.st_mtime))))
         return 0

@@ -73,6 +73,22 @@ class ImportTransactionTests(unittest.TestCase):
         self.assertIn('"zips_checked": 21', log)
         self.assertFalse(list(self.home.rglob(".ringtone-stage-*")))
 
+    def test_reference_failure_retains_review_candidate_without_committing(self):
+        charts = {"entries": [{"id": "demo", "versions": [
+            {"p": "p0041", "d": "", "n": "old.wav", "e": "wav", "s": 42}]}]}
+        (self.index / "charts.json").write_text(json.dumps(charts), encoding="utf-8")
+        before = snapshot(self.index), snapshot(self.library)
+        self.assertEqual(intake.main(self.args), 1)
+        self.assertEqual(before, (snapshot(self.index), snapshot(self.library)))
+        report, = self.reports()
+        self.assertEqual(report["status"], "failed")
+        review = Path(report["review_index"])
+        self.assertTrue(review.is_relative_to(self.data))
+        self.assertIn("new.wav", (review / "files.jsonl").read_text(encoding="utf-8"))
+        self.assertIn("old.wav", (review / "charts.json").read_text(encoding="utf-8"))
+        self.assertIn("charts.json", Path(report["log"]).read_text(encoding="utf-8"))
+        self.assertFalse(list(self.home.rglob(".ringtone-stage-*")))
+
     def test_failures_restore_both_resources(self):
         original = snapshot(self.index), snapshot(self.library), self.incoming.read_bytes()
         original_replace = os.replace
@@ -116,6 +132,28 @@ class ImportTransactionTests(unittest.TestCase):
                 self.assertFalse(list(self.home.rglob(".ringtone-stage-*")))
         self.assertEqual(len(self.reports()), 6)
         self.assertTrue(all(r["status"] == "failed" for r in self.reports()))
+
+    def test_automatic_undo_failure_keeps_both_locks_for_explicit_recovery(self):
+        original = self.dest.read_bytes(), snapshot(self.index)
+        save = intake._report
+
+        def reject_success(path, report):
+            if report["status"] == "success":
+                raise OSError("injected report failure")
+            save(path, report)
+
+        with patch.object(intake, "_report", reject_success), \
+                patch.object(intake.recovery, "move_without_overwrite", side_effect=PermissionError("busy")):
+            self.assertEqual(intake.main(self.args), 1)
+        record, = self.reports()
+        self.assertEqual(record["status"], "recovery_required")
+        locks = intake.recovery.resources(self.library, self.index)
+        self.assertTrue(all(p.exists() for p in locks))
+        command = ["--recover-import", record["transaction"], "--index-dir", str(self.index),
+                   "--source-root", str(self.library)]
+        self.assertEqual(intake.main(command), 0, self.errors.getvalue())
+        self.assertEqual((self.dest.read_bytes(), snapshot(self.index)), original)
+        self.assertFalse(any(p.exists() for p in locks))
 
     def test_new_import_failure_and_exclusive_lock(self):
         self.args += ["--name", "another"]

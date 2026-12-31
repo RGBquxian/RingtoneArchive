@@ -1,6 +1,12 @@
 (function () {
   "use strict";
   var C = window.CATALOG;
+  var dataScript = document.getElementById("catalog-data");
+  if (dataScript && dataScript.dataset && dataScript.dataset.version &&
+      (!C || dataScript.dataset.version !== C.cache_version)) {
+    document.body.insertAdjacentHTML("beforeend", "<pre style='padding:20px'>目录数据未就绪或版本不匹配。请在目录重建完成后联网刷新。</pre>");
+    return;
+  }
   if (!C) { document.body.insertAdjacentHTML("beforeend", "<pre style='padding:20px'>未加载到目录数据（catalog_data.js）。请先用 python tools/build_catalog.py 生成。</pre>"); return; }
 
   var S = {
@@ -934,7 +940,11 @@
       }
     });
     window.addEventListener("offline", function () { updateOfflineBanner(); });
-    window.addEventListener("online", function () { updateOfflineBanner(); probeLocalService(); });
+    window.addEventListener("online", function () {
+      updateOfflineBanner();
+      probeLocalService();
+      retryFailedParts();
+    });
     updateOfflineBanner();
   }
   function initServicePanel() {
@@ -957,7 +967,7 @@
       PWA_RELOADING = true;
       notify("正在更新档案馆…", "info", 1800);
       try { PWA_WAITING.postMessage({ type: "SKIP_WAITING" }); } catch (e) {}
-      // 兜底：4 秒内未收到 controllerchange 也直接刷新（页面与数据走网络优先，刷新即可拿到新版）
+      // 兜底：4 秒内未收到 controllerchange 时重新加载已激活的完整版本。
       window.setTimeout(function () { if (PWA_RELOADING) window.location.reload(); }, 4000);
     };
     if (close) close.onclick = function () { PWA_UPDATE_DISMISSED = true; hidePwaUpdate(); };
@@ -1001,7 +1011,10 @@
     if (document.readyState === "complete") registerPwaWorker(); else window.addEventListener("load", registerPwaWorker);
     // 切回标签页 / 恢复联网 / 每 30 分钟静默检查一次；10 分钟内不重复请求 service-worker.js
     document.addEventListener("visibilitychange", function () { if (!document.hidden) checkPwaUpdate(false); });
-    window.addEventListener("online", function () { checkPwaUpdate(false); });
+    window.addEventListener("online", function () {
+      if (!PWA_REG) registerPwaWorker();
+      else checkPwaUpdate(true);
+    });
     window.setInterval(function () { if (!document.hidden) checkPwaUpdate(false); }, 30 * 60 * 1000);
   }
   function serviceHint() { notify("试听服务未响应，请确认本地服务已启动后重试。", "error", 3600); }
@@ -1010,6 +1023,11 @@
   var FILE_ACTIVE = 0;
   var FILE_MAX_ACTIVE = 2;
   var FILE_FAILED = Object.create(null);
+  function retryFailedParts() {
+    if (!Object.keys(FILE_FAILED).length) return;
+    FILE_FAILED = Object.create(null);
+    if (S.analysis === "files" && $("file-retry")) renderAnalysis();
+  }
   function filesFor(pkg, callback) {
     if (FILE_BY_PKG[pkg]) { callback(FILE_BY_PKG[pkg]); return; }
     if (FILE_FAILED[pkg]) { callback([]); return; }
@@ -1042,9 +1060,14 @@
       else if (!quiet) notify("文件清单加载失败，请稍后重试。", "error", 3000);
       pumpFileQueue();
     }
-    sc.onload = function () { finish((window.CATALOG_FILES && window.CATALOG_FILES[pkg]) || [], true); };
+    sc.onload = function () {
+      var rows = window.CATALOG_FILES && window.CATALOG_FILES[pkg];
+      finish(Array.isArray(rows) ? rows : [], Array.isArray(rows));
+    };
     sc.onerror = function () { finish([], false); };
-    sc.src = "files/" + pkg + ".js";
+    var web = location.protocol === "http:" || location.protocol === "https:";
+    if (web && C.shard_integrity && C.shard_integrity[pkg]) sc.integrity = "sha256-" + C.shard_integrity[pkg];
+    sc.src = "files/" + pkg + ".js" + (web && C.cache_version ? "?v=" + encodeURIComponent(C.cache_version) : "");
     document.head.appendChild(sc);
   }
   C.packages.forEach(function (p) { PKG[p.id] = p; });
@@ -3741,18 +3764,58 @@
     return formatLabel(f) + ' 格式不受浏览器原生音频控件支持';
   }
   function currentAudio(){return document.querySelector("#audio-player");}
+  /* 拖动时预览，松手或键盘确认才定位。重新绑定时丢弃上一首尚未提交的进度。 */
+  function bindPlayerProgress(a, progress, time) {
+    var dragging = false, pending = null;
+    function ready() { return Number.isFinite(a.duration) && a.duration > 0; }
+    function display(seconds) {
+      var label = fmtTime(seconds) + " / " + fmtTime(a.duration);
+      time.textContent = label;
+      progress.setAttribute("aria-valuetext", label);
+    }
+    function sync() {
+      progress.disabled = !ready();
+      if (progress.disabled) { dragging = false; pending = null; }
+      if (dragging || pending !== null) return;
+      progress.value = ready() ? 100 * a.currentTime / a.duration : 0;
+      display(ready() ? a.currentTime : 0);
+    }
+    function finish() {
+      var target = pending;
+      dragging = false;
+      pending = null;
+      if (target !== null && ready()) a.currentTime = Math.min(target, a.duration);
+      sync();
+    }
+    progress.onpointerdown = function (event) {
+      if (ready() && event.isPrimary !== false && !(event.button > 0)) dragging = true;
+    };
+    progress.oninput = function () {
+      var percent = Number(progress.value);
+      if (!ready() || !Number.isFinite(percent)) return;
+      pending = Math.max(0, Math.min(100, percent)) / 100 * a.duration;
+      display(pending);
+    };
+    // change 与 pointerup 的先后顺序随浏览器而异；同一个目标只提交一次。
+    progress.onchange = function () { if (!dragging) finish(); };
+    progress.onpointerup = progress.onlostpointercapture = progress.onblur = finish;
+    progress.onpointercancel = function () { pending = null; finish(); };
+    a.ontimeupdate = a.ondurationchange = sync;
+    sync();
+  }
   function ensurePlayerControls(){
     var a=currentAudio(), box=$("player-controls"); if(!a||!box)return;
     box.hidden=false; var toggle=$("player-toggle"), progress=$("player-progress"), volume=$("player-volume"), mute=$("player-mute"), time=$("player-time");
     toggle.textContent=a.paused?"播放":"暂停";
-    a.ontimeupdate=function(){if(a.duration){progress.value=(a.currentTime/a.duration)*100;}time.textContent=fmtTime(a.currentTime)+" / "+fmtTime(a.duration);};
+    bindPlayerProgress(a, progress, time);
     a.onplay=function(){toggle.textContent="暂停";}; a.onpause=function(){toggle.textContent="播放";};
     toggle.onclick=function(){if(a.paused)a.play().catch(function(){});else a.pause();};
     var queueBtn=$("player-queue"); if(queueBtn) queueBtn.onclick=function(){openQueueDrawer();};
-    progress.oninput=function(){if(a.duration)a.currentTime=(parseFloat(progress.value)/100)*a.duration;};
     volume.oninput=function(){a.volume=parseFloat(volume.value);a.muted=false;mute.textContent="静音";};
     mute.onclick=function(){a.muted=!a.muted;mute.textContent=a.muted?"取消静音":"静音";};
     $("player-prev").onclick=function(){playPrevious();}; $("player-next").onclick=function(){playNext();};
+    // 自定义播放条已就绪，关闭与进度条位置重叠的浏览器控件。缺少播放条时保留原生控件。
+    a.controls = false;
   }
   function fmtTime(v){if(!isFinite(v)||v<0)return "00:00";var m=Math.floor(v/60),s=Math.floor(v%60);return String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");}
   /* ---------- 第 26 步：播放队列持久化（localStorage · catalogPlayQueue） ---------- */
@@ -6673,21 +6736,40 @@
   window.addEventListener("hashchange", function () {
     try { if (new URLSearchParams((location.hash || "").replace(/^#/, "")).get("svc") === "1") openServicePanel(); } catch (e) {}
   });
-  readHash();
-  qmLoad();
-  initTheme();
-  intakeLoadHistory();
-  intakeLoadSettings();
-  queueLoad();
-  initHeader();
-  initStats();
-  initFilters();
-  initEvents();
-  initPwaUpdate();
-  initOfflineState();
-  initAppUpdate();
-  initLiquidGlass();
-  render();
-  if (S.openId) { openDrawer(S.openId); S.openId = null; }
-  if (BOOT_OPEN_SERVICE) window.setTimeout(function () { openServicePanel(); }, 0);
+  function boot() {
+    readHash();
+    qmLoad();
+    initTheme();
+    intakeLoadHistory();
+    intakeLoadSettings();
+    queueLoad();
+    initHeader();
+    initStats();
+    initFilters();
+    initEvents();
+    initPwaUpdate();
+    initOfflineState();
+    initAppUpdate();
+    initLiquidGlass();
+    render();
+    if (S.openId) { openDrawer(S.openId); S.openId = null; }
+    if (BOOT_OPEN_SERVICE) window.setTimeout(function () { openServicePanel(); }, 0);
+  }
+  // Node 测试入口：仅当宿主提供 CommonJS module 对象时导出内部函数并跳过页面启动；浏览器页面不暴露任何全局 API。
+  if (typeof module === "object" && module && module.exports) {
+    playFile = capturePlay;
+    notify = captureNotice;
+    module.exports = {
+      S, FILE_BY_PKG, filtered, readHash, writeHash, flushHash,
+      filesFor, retryFailedParts, setFilePart(pid, rows) { window.CATALOG_FILES = {[pid]: rows}; },
+      getFilteredFiles, renderAnalysis, ensurePlayerControls, playPackage, exportCurrent, exportMarkdown, servicePost, audioUrl,
+      csvCell, mergePlanCsv, intakeManifestCsv, exportFavoritesCsv, qmExportCsv,
+      setQualityMark(key) { QM[key] = {mark: "keep"}; },
+      backupParse, backupMerge, backupReplace, bindBackupPanel,
+      intakeBuildManifest, intakeCommandsPs1, setService(data) { LOCAL_SERVICE_DATA = data; },
+      setBackup(parsed) { BK_PENDING = {parsed}; }
+    };
+    return;
+  }
+  boot();
 })();

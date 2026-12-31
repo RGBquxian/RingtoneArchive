@@ -564,12 +564,23 @@ def library_command(value):
     return 0
 
 
+def diag_snapshot():
+    """诊断模块所需的服务状态快照（诊断通过它获取状态，不再反向导入本模块）。"""
+    port = current_port()
+    state = read_state()
+    listening = bool(port_open(port))
+    auto_val, auto_on = autostart_status_text()
+    return {"port": port, "state": state, "listening": listening,
+            "owned": bool((state or {}).get("pid")) and listening,
+            "tray_pid": tray_process(), "auto_val": auto_val, "auto_on": auto_on}
+
+
 def diag_command(open_it=False):
     """第 23 项（一键诊断 / 反馈报告）：导出诊断报告并打印关键状态与文件路径。
     `--open` 用系统默认程序打开报告；只读采集，不改配置、不联网、不重启服务。"""
     import catalog_diag as diag
     try:
-        path, summary = diag.export_report()
+        path, summary = diag.export_report(snapshot=diag_snapshot())
     except OSError as exc:
         print("导出诊断报告失败：%s" % exc)
         return 1

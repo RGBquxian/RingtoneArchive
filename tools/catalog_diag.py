@@ -262,26 +262,22 @@ def _os_text():
         return "未知"
 
 
-def gather():
-    """采集诊断所需的全部信息（只读），返回 dict。build_report / quick_summary 共用。"""
+def gather(snapshot=None):
+    """采集诊断所需的全部信息（只读），返回 dict。build_report / quick_summary 共用。
+    服务状态由调用方以快照传入（catalog_service.diag_snapshot()），本模块不反向导入服务。"""
     info = {}
     info["now"] = datetime.datetime.now()
-    svc = None
-    try:
-        import catalog_service as svc  # 延迟导入：复用端口探测 / 状态文件 / 托盘 / 自启判断
-    except Exception:
-        svc = None
-    info["svc"] = svc
-    port = svc.current_port() if svc is not None else 8765
+    snap = snapshot or {}
+    port = snap.get("port", 8765)
     info["port"] = port
-    state = svc.read_state() if svc is not None else {}
-    info["state"] = {k: v for k, v in (state or {}).items() if k not in ("token", "lan_url", "instance_id")}
-    listening = bool(svc.port_open(port)) if svc is not None else False
+    state = snap.get("state") or {}
+    info["state"] = {k: v for k, v in state.items() if k not in ("token", "lan_url", "instance_id")}
+    listening = bool(snap.get("listening", False))
     info["listening"] = listening
-    info["owned"] = bool((state or {}).get("pid")) and listening
-    info["tray_pid"] = svc.tray_process() if svc is not None else None
-    auto_val, auto_on = svc.autostart_status_text() if svc is not None else ("", False)
-    info["auto_val"], info["auto_on"] = auto_val, auto_on
+    info["owned"] = snap.get("owned", bool(state.get("pid")) and listening)
+    info["tray_pid"] = snap.get("tray_pid")
+    info["auto_val"] = snap.get("auto_val", "")
+    info["auto_on"] = bool(snap.get("auto_on", False))
     root, custom = lib.configured_root()
     root_ok, root_err = lib.check_root(root)
     info.update({"root": root, "root_custom": custom, "root_ok": root_ok, "root_err": root_err})
@@ -479,12 +475,12 @@ def build_report(info=None):
     return "\n".join(lines) + "\n"
 
 
-def export_report(out_dir=None):
+def export_report(out_dir=None, snapshot=None):
     """生成并写入诊断报告，返回 (文件绝对路径, 关键状态行列表)。
     默认写到 <数据目录>；同一分钟内重复导出时自动追加 -2、-3… 不覆盖旧报告。"""
     d = out_dir or DATA_DIR
     os.makedirs(d, exist_ok=True)
-    info = gather()
+    info = gather(snapshot)
     stamp = info["now"].strftime("%Y%m%d-%H%M")
     base = "catalog_diag_%s" % stamp
     path = os.path.join(d, base + ".txt")

@@ -7,7 +7,7 @@
 ;   - 按用户安装（PrivilegesRequired=lowest）：默认装到 {autopf}\RingtoneArchive
 ;     = %LOCALAPPDATA%\Programs\RingtoneArchive，不需要管理员权限；卸载项写在 HKCU。
 ;   - 只安装 dist\RingtoneArchive\ 中通过审核的文件（RingtoneArchive.exe + _internal\）；程序自身只读，
-;     数据写在 %LOCALAPPDATA%\RingtoneArchive\（见 tools/catalog_paths.py），所以升级/卸载不动数据。
+;     数据写在 %LOCALAPPDATA%\RingtoneArchive\（见 tools/catalog_paths.py），升级和普通卸载保留，选择删除数据时清理。
 ;   - 任务：desktopicon（桌面快捷方式，默认勾选）、autostart（开机自启，默认不勾；写 HKCU Run
 ;     "RingtoneArchiveCatalog" = "<安装目录>\RingtoneArchive.exe" --tray，与程序内 autostart on 一致）。
 ;   - 开始菜单：系统铃声档案馆 / 卸载 系统铃声档案馆；控制面板卸载项（Inno 自动写 HKCU Uninstall）。
@@ -21,7 +21,7 @@
 ;     [/LOG="x.log"] [/NORESTART]；静默卸载：<安装目录>\unins000.exe /SILENT。
 
 #ifndef AppVersion
-  #define AppVersion "1.0.1"
+  #define AppVersion "1.1.1"
 #endif
 #ifndef AppGuid
   #define AppGuid "D0D1D7C4-378B-4C7C-A7B4-CEEB9294242D"
@@ -117,7 +117,7 @@ const
   AppExeName = 'RingtoneArchive.exe';
 
 var
-  DeleteUserData: Boolean;
+  DeleteUserData, MigrateLegacy: Boolean;
 
 function GetOldInstallDir(): String;
 var
@@ -146,16 +146,87 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  OldDir, NewDir: String;
+  OldDir, NewDir, Previous, Registered: String;
 begin
   Result := '';
   NewDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   OldDir := GetOldInstallDir();
+  MigrateLegacy := RegQueryStringValue(HKCU, UninstallSubKey, 'DisplayVersion', Previous) and
+    ((Previous = '1.0.1') or (Previous = '1.1.0')) and
+    RegQueryStringValue(HKCU, UninstallSubKey, 'InstallLocation', Registered) and
+    (CompareText(RemoveBackslashUnlessRoot(Registered), NewDir) = 0);
   if not StopAppIn(OldDir) then
     Result := '旧版停止失败，请退出正在运行的服务和托盘后重试。'
   else if CompareText(OldDir, NewDir) <> 0 then
     if not StopAppIn(NewDir) then
       Result := '目标目录中的程序停止失败，请退出后重试。';
+end;
+
+// 只在同一当前用户的旧版成功覆盖后清理。没有相同 SHA-256 就原样保留。
+function LegacyAttributes(const Name: String): Integer;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function SafeLegacyPath(const Name, BaseDir: String): Boolean;
+var
+  Path, Parent: String;
+  Attr: Integer;
+begin
+  Result := False;
+  Path := Name;
+  repeat
+    Attr := LegacyAttributes(Path);
+    if (Attr = -1) or ((Attr and $400) <> 0) then Exit;  // 不跟随重解析点
+    if CompareText(Path, BaseDir) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+    Parent := ExtractFileDir(Path);
+    if (Length(Parent) >= Length(Path)) or (Length(Parent) < Length(BaseDir)) then Exit;
+    Path := Parent;
+  until False;
+end;
+
+procedure RetireOriginal(const Rel, Expected: String);
+var
+  BaseDir, Name, Parent: String;
+begin
+  BaseDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  Name := AddBackslash(BaseDir) + Rel;
+  try
+    if not SafeLegacyPath(Name, BaseDir) then Exit;
+    if CompareText(GetSHA256OfFile(Name), Expected) <> 0 then
+    begin
+      Log('Preserve modified legacy file: ' + Rel);
+      Exit;
+    end;
+    if not DeleteFile(Name) then
+    begin
+      Log('Cannot remove legacy file: ' + Rel);
+      Exit;
+    end;
+    Log('Retired original legacy file: ' + Rel);
+    Parent := ExtractFileDir(Name);
+    // 只移除刚刚清空的子目录，保留 _internal 及站点根目录。
+    while (Length(Parent) > Length(BaseDir + '\_internal')) and
+          (CompareText(Parent, BaseDir + '\_internal\index') <> 0) do
+    begin
+      if not RemoveDir(Parent) then Break;
+      Parent := ExtractFileDir(Parent);
+    end;
+  except
+    Log('Preserve unreadable legacy file: ' + Rel);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and MigrateLegacy then
+  begin
+    #ifdef LegacyFileList
+      #include LegacyFileList
+    #endif
+  end;
 end;
 
 function HasParam(const P: String): Boolean;

@@ -46,11 +46,19 @@ node tests/frontend/run.js
 
 # 改了 templates/ 且本机有 index/ 构建输入时：
 python tools/build_catalog.py
-python tools/validate_catalog.py    # errors 必须为空
+python tools/validate_catalog.py --metadata-only  # 离线核对源索引、目录和各分片，不读 ZIP
+python tools/validate_catalog.py                  # 同时抽检前 20 个 ZIP，入库另查候选包
+python tools/validate_catalog.py --all-zips       # 发版前在完整素材库逐包验 CRC，errors 应为空
+python tools/validate_catalog.py --metadata-only --compare-index "上版/index.json"  # 只读增删差异
 
-# 改了运行 / 打包脚本时（需要已有 exe）：
+# 已有本地构建的 EXE 时，日常验证只用回环地址，跳过局域网切换和开机自启写入
+python tools/smoke_exe.py --local-only
+
+# 在独立测试账户中做完整验证，会打开局域网监听并临时改写开机自启项
 python tools/smoke_exe.py
 ```
+
+公开 CI 使用源码和合成样本。无本地索引时，日志会列出跳过的真实目录测试。完整目录由维护者在本地单独验证，不上传素材、索引和私有报告。全检的 `zip_report` 区分通过、损坏与未读到的包，`zips_checked` 只计完全通过的包。目录项报错仍返回非零退出码。对照报告按包号比较路径、音频数和体积，不对 ZIP 内容作同一性承诺。
 
 ## 约定
 

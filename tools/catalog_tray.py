@@ -32,6 +32,13 @@ if not FROZEN and TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
 import catalog_service as svc  # noqa: E402
 
+# 必须在创建任何 Win32 窗口之前声明 DPI 感知：否则 125%/150% 缩放下整个窗口被系统位图拉伸，字体与页面发虚。
+try:
+    import app_window as _app_window
+    _app_window.enable_dpi_awareness()
+except Exception:
+    pass
+
 def _log_dir():
     d = svc.DATA_DIR
     os.makedirs(d, exist_ok=True)
@@ -543,7 +550,7 @@ class Tray(object):
         只读采集：不改配置、不重启服务、不联网；失败用气泡提示。"""
         try:
             import catalog_diag as diag
-            path, summary = diag.export_report()
+            path, summary = diag.export_report(snapshot=svc.diag_snapshot())
         except Exception as exc:
             self.refresh("导出诊断报告失败：%s" % exc)
             return

@@ -1,8 +1,12 @@
-"""用索引器相同的文件名规则，对已登记的单个音频条目授权。"""
+"""核验已登记的 ZIP 音频条目，并按需提供有界的 Range 数据。"""
+from collections import OrderedDict
+from contextlib import ExitStack
 import functools
 import json
 import os
 import re
+import threading
+import zipfile
 
 if __package__:
     from . import catalog_paths as paths
@@ -124,3 +128,132 @@ def find_entry(archive, member, expected_size):
             return None
         found = info
     return found
+
+
+# 单请求不按 Range 长度分配内存。缓存只留每次定位的起始窗口，长播放不挤走旧位置。
+BLOCK_BYTES = 64 * 1024
+SKIP_BYTES = 256 * 1024
+WINDOW_BLOCKS = 4
+
+
+def byte_span(header, size):
+    """返回半开区间 (start, stop, partial)，不可满足返回 None。
+
+    仅实现单段，和旧播放器一样取第一段；未知单位或语法无效时回退完整 200。
+    """
+    full = (0, size, False)
+    if not header or header[:6].lower() != "bytes=":
+        return full
+    match = re.fullmatch(r"([0-9]*)-([0-9]*)", header[6:].partition(",")[0].strip())
+    if not match or not any(match.groups()):
+        return full
+
+    def number(value):
+        # 不给 int() 传超长字符串。大于文件大小的值截到 size 已足够区分所有边界。
+        digits = value.lstrip("0") or "0"
+        return size if len(digits) > len(str(size)) else min(size, int(digits))
+
+    left, right = match.groups()
+    if left:
+        start = number(left)
+        stop = min(size, number(right) + 1) if right else size
+    else:
+        start, stop = size - number(right), size
+    return (start, stop, True) if start < stop else None
+
+
+class AudioCache:
+    """原生分块与转换成品共用的内存 LRU。切库后在途请求不能回填旧代数据。"""
+
+    def __init__(self, max_entries=64, max_bytes=32 * 1024 * 1024):
+        self.max_entries = max_entries
+        self.max_bytes = max_bytes
+        self._items = OrderedDict()
+        self._lock = threading.Lock()
+        self._used = 0
+        self._generation = 0
+
+    @property
+    def generation(self):
+        with self._lock:
+            return self._generation
+
+    def clear(self):
+        with self._lock:
+            self._generation += 1
+            self._items.clear()
+            self._used = 0
+
+    def get(self, generation, key):
+        with self._lock:
+            if generation != self._generation:
+                return None
+            value = self._items.get(key)
+            if value is not None:
+                self._items.move_to_end(key)
+            return value
+
+    def put(self, generation, key, value):
+        with self._lock:
+            if generation != self._generation or len(value) > self.max_bytes:
+                return
+            self._used -= len(self._items.pop(key, b""))
+            self._items[key] = value
+            self._used += len(value)
+            while self._used > self.max_bytes or len(self._items) > self.max_entries:
+                self._used -= len(self._items.popitem(last=False)[1])
+
+
+def member_key(archive, info, pid, path):
+    """用已打开的文件身份区分原位更新和同路径 ZIP 替换；不把句柄存入缓存。"""
+    st = os.fstat(archive.fp.fileno())
+    return (pid, path, st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, info.filename,
+            info.header_offset, info.CRC, info.file_size, info.compress_size, info.compress_type)
+
+
+def _skip_prefix(src, info, offset):
+    if not offset:
+        return
+    if info.compress_type == zipfile.ZIP_STORED:
+        if src.seek(offset) != offset:
+            raise zipfile.BadZipFile("incomplete stored entry")
+        return
+    # 压缩成员只能从头解码。限制单次丢弃量，避免大步 seek 分配一个完整前缀。
+    while offset:
+        chunk = src.read(min(SKIP_BYTES, offset))
+        if not chunk:
+            raise zipfile.BadZipFile("incomplete compressed entry")
+        offset -= len(chunk)
+
+
+def native_chunks(archive, info, start, stop, cache, generation, identity):
+    """只在首个未缓存位置打开成员，按顺序产出目标区间，断开时立即关闭。"""
+    first = start // BLOCK_BYTES * BLOCK_BYTES
+    window_end = first + WINDOW_BLOCKS * BLOCK_BYTES
+    # 完整的大请求从头读到 EOF，让 zipfile 连续校验 CRC；小文件一次读完即可缓存。
+    verify_full = start == 0 and stop == info.file_size and stop > BLOCK_BYTES
+    with ExitStack() as stack:
+        src = None
+        for pos in range(first, stop, BLOCK_BYTES):
+            key = (identity, pos)
+            block = None
+            if src is None and not verify_full and pos < window_end:
+                block = cache.get(generation, key)
+            if block is None:
+                if src is None:
+                    src = stack.enter_context(archive.open(info))
+                    _skip_prefix(src, info, pos)
+                length = min(BLOCK_BYTES, info.file_size - pos)
+                block = src.read(length)
+                if len(block) != length:
+                    raise zipfile.BadZipFile("incomplete audio block")
+                if pos < window_end:
+                    cache.put(generation, key, block)
+            yield memoryview(block)[max(0, start - pos):stop - pos]
+
+
+def memory_chunks(data, start, stop):
+    """已合成或转码的字节只建立视图，不再复制整个响应。"""
+    view = memoryview(data)
+    for pos in range(start, stop, BLOCK_BYTES):
+        yield view[pos:min(stop, pos + BLOCK_BYTES)]

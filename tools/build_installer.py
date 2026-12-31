@@ -15,12 +15,12 @@ dist/RingtoneArchiveSetup.exe。
   - 简体中文向导（tools/inno/ChineseSimplified.isl），modern 风格；按用户安装（PrivilegesRequired=lowest），
     默认装到 %LOCALAPPDATA%\\Programs\\RingtoneArchive，不需要管理员权限。
   - 装 dist/RingtoneArchive/ 整个目录（RingtoneArchive.exe + _internal\\）；程序只读，数据在
-    %LOCALAPPDATA%\\RingtoneArchive\\（升级/卸载不碰）。
+    %LOCALAPPDATA%\\RingtoneArchive\\（升级和普通卸载保留，选择删除数据时清理）。
   - 开始菜单（系统铃声档案馆 / 卸载）、可选桌面快捷方式（默认勾选）、可选开机自启（默认不勾，写 HKCU Run
     "RingtoneArchiveCatalog" = "<安装目录>\\RingtoneArchive.exe" --tray，与程序内 autostart on 一致）。
   - 控制面板「应用和功能」卸载项（HKCU\\...\\Uninstall\\{AppId}_is1，Inno 自动写；显示名「系统铃声档案馆 <版本>」）。
   - 升级前停旧进程：PrepareToInstall 读旧 InstallLocation（HKLM/HKCU 卸载项）→ 执行旧程序 `stop`
-    （停服务 + 关托盘/窗口）→ taskkill /F /T /IM RingtoneArchive.exe 兜底，再覆盖安装。
+    （停服务 + 关托盘/窗口）。停止失败则中止安装。
   - 卸载：InitializeUninstall 先停程序；交互卸载询问「是否同时删除个人数据（%LOCALAPPDATA%\\RingtoneArchive）」
     默认「否=保留」；静默卸载默认保留，/DELETEUSERDATA 或环境变量 RINGTONE_UNINSTALL_DELETE_DATA=1 才删；
     卸载后清理指向本程序的 HKCU Run 自启项。
@@ -34,6 +34,7 @@ dist/RingtoneArchiveSetup.exe。
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -43,10 +44,11 @@ import sys
 import time
 
 if __package__:
-    from . import catalog_paths as paths, release_guard as guard
+    from . import catalog_paths as paths, release_guard as guard, release_build
 else:
     import catalog_paths as paths
     import release_guard as guard
+    import release_build
 
 HERE = paths.SITE_ROOT
 TOOLS = os.path.join(HERE, "tools")
@@ -57,6 +59,7 @@ INTERNAL = os.path.join(APP_DIR, "_internal")
 ENTRY = os.path.join(TOOLS, "exe_entry.py")
 ISS = os.path.join(TOOLS, "installer.iss")
 LANG_FILE = os.path.join(TOOLS, "inno", "ChineseSimplified.isl")
+LEGACY = os.path.join(TOOLS, "inno", "legacy-files.json")
 ICON_FILE = os.path.join(HERE, "build", "ringtone_archive.ico")
 OUT_DEFAULT = os.path.join(DIST, "RingtoneArchiveSetup.exe")
 # 安装包 AppId（与 tools/installer.iss 默认值一致；改这里要同步改 iss）
@@ -122,10 +125,32 @@ def check_inputs(need_iscc=True, directory=None):
         missing.append(ENTRY + "（读不到 VERSION）")
     if need_iscc and not find_iscc():
         missing.append("ISCC.exe（Inno Setup 6 未安装；可 winget install JRSoftware.InnoSetup，或到 https://jrsoftware.org/isdl.php 下载）")
-    if os.path.isdir(paths.index_dir(directory)):
-        guard.append_errors(missing, guard.check_source, paths.index_dir(directory))
-    guard.append_errors(missing, guard.app_files, APP_DIR)
+    source = paths.index_dir(directory)
+    guard.append_errors(missing, release_build.verify, APP_DIR, source)
+    guard.append_errors(missing, legacy_script, [])
     return missing
+
+
+def legacy_script(current):
+    """仅生成已知旧包中、本次已经不再交付的文件。内容是否仍为原件由安装器判断。"""
+    current = {name.casefold() for name in current}
+    with open(LEGACY, encoding="utf-8") as stream:
+        doc = json.load(stream)
+    files = doc.get("files") if isinstance(doc, dict) else None
+    if not isinstance(files, dict) or not files:
+        raise guard.UnsafeRelease("旧版文件摘要清单无效")
+    lines = []
+    for rel, digest in sorted(files.items()):
+        guard._check_path(rel)
+        if not rel.startswith("_internal/") or "'" in rel or not isinstance(digest, str) or not re.fullmatch(
+                r"[a-f0-9]{64}", digest):
+            raise guard.UnsafeRelease("旧版文件名或 SHA-256 无效：" + rel)
+        # 只为已下架的研究元数据开例外，其余均遵守目录版文件类型限制。
+        if not re.fullmatch(r"_internal/index/(?:batch/)?[\w-]+\.(?:json|md)", rel):
+            guard._app_file(rel)
+        if rel.casefold() not in current:
+            lines.append("  RetireOriginal('%s', '%s');" % (rel.replace("/", "\\"), digest))
+    return "\n".join(lines) + "\n"
 
 
 def installer_files(directory):
@@ -185,41 +210,34 @@ def build(out_path=None, directory=None):
     out_dir = os.path.dirname(out)
     if out_dir and not os.path.isdir(out_dir):
         os.makedirs(out_dir, exist_ok=True)
-    # Inno 的输出名固定取 [Setup] 的 OutputBaseFilename（RingtoneArchiveSetup.exe）写到 OutputDir；
-    # 要换输出位置时用 /O 指定目录（文件名仍为 RingtoneArchiveSetup.exe），随后移动到 out。
-    out_dir_arg = out_dir
-    icon = _icon_for_build(directory)
-    cmd = [
-        iscc,
-        "/Q",                      # 安静输出（只打印错误与汇总）
-        "/O" + out_dir_arg,
-        "/DAppVersion=" + version,
-        "/DAppGuid=" + APP_ID,
-        "/DAppSrcDir=" + APP_DIR,
-        "/DOutputDir=" + out_dir_arg,
-        "/DLangFile=" + LANG_FILE,
-    ]
-    if icon:
-        cmd.append("/DIconFile=" + icon)
-    with tempfile.TemporaryDirectory(prefix="installer-files-", dir=HERE) as work:
+    # ISCC 只写本轮临时目录。编译失败或目录版在途中变化，均保留上次安装包。
+    with tempfile.TemporaryDirectory(prefix="installer-files-", dir=out_dir) as work:
         manifest = os.path.join(work, "verified-files.iss")
         with open(manifest, "w", encoding="utf-8-sig") as f:
             f.write(installer_files(APP_DIR))
-        cmd += ["/DAppFileList=" + manifest, ISS]
+        legacy = os.path.join(work, "obsolete-files.iss")
+        with open(legacy, "w", encoding="utf-8-sig") as f:
+            f.write(legacy_script(guard.app_files(APP_DIR)))
+        cmd = [iscc, "/Q", "/O" + work, "/DAppVersion=" + version,
+               "/DAppGuid=" + APP_ID, "/DAppSrcDir=" + APP_DIR, "/DOutputDir=" + work,
+               "/DLangFile=" + LANG_FILE, "/DAppFileList=" + manifest, "/DLegacyFileList=" + legacy]
+        icon = _icon_for_build(directory)
+        if icon:
+            cmd.append("/DIconFile=" + icon)
+        cmd.append(ISS)
         print("ISCC:", " ".join('"%s"' % c if " " in c else c for c in cmd))
-        r = subprocess.run(cmd, cwd=HERE)
-    if r.returncode != 0:
-        print("ISCC 编译失败，退出码 %s" % r.returncode)
-        return r.returncode
-    produced = os.path.join(out_dir_arg, "RingtoneArchiveSetup.exe")
-    if not os.path.isfile(produced):
-        print("未找到安装包产物：%s" % produced)
-        return 1
-    if os.path.normcase(os.path.abspath(produced)) != os.path.normcase(os.path.abspath(out)):
+        result = subprocess.run(cmd, cwd=HERE)
+        if result.returncode != 0:
+            print("ISCC 编译失败，退出码 %s" % result.returncode)
+            return result.returncode
+        produced = os.path.join(work, "RingtoneArchiveSetup.exe")
         try:
+            release_build.verify(APP_DIR, paths.index_dir(directory))
+            if not os.path.getsize(produced):
+                raise ValueError("安装包为空")
             os.replace(produced, out)
-        except OSError as exc:
-            print("无法移动安装包到 %s：%s" % (out, exc))
+        except (OSError, ValueError) as exc:
+            print("拒绝替换安装包：%s" % exc)
             return 1
     size = os.path.getsize(out)
     sha = sha256_file(out)
@@ -228,7 +246,8 @@ def build(out_path=None, directory=None):
         with open(sha_file, "w", encoding="utf-8", newline="\r\n") as fh:
             fh.write("%s  %s\n" % (sha, os.path.basename(out)))
     except OSError as exc:
-        print("（提示：写入 %s 失败，忽略：%s）" % (sha_file, exc))
+        print("无法写入校验文件 %s，禁止发布：%s" % (sha_file, exc))
+        return 1
     print("安装包已生成：%s" % out)
     print("  大小：%s 字节（%.1f MB）；SHA256：%s" % ("{:,}".format(size), size / 1048576.0, sha))
     print("  校验文件：%s" % sha_file)
@@ -251,6 +270,7 @@ def main(argv=None):
                 print("  -", m)
             return 1
         iscc = find_iscc()
+        print("构建输入与目录版 SHA-256 一致，清单外文件 0。")
         print("输入齐全：ISCC = %s；%s（v%s）；_internal/ 存在；语言文件与图标可用。" % (iscc, EXE, app_version()))
         return 0
     return build(out_path=ns.out, directory=ns.index_dir)

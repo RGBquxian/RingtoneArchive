@@ -43,7 +43,7 @@ import time
 import traceback
 import urllib.request
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 APP_TITLE = "系统铃声档案馆"
 
 # 源码运行时把 tools/ 加入 sys.path；冻结打包时 --paths tools 已把它们作为顶层模块收进来。
@@ -471,6 +471,7 @@ def main(argv=None):
     if mode == "qr":
         # --qr --text <text>：SVG 输出到 stdout（或写入 --svg / --png 指定的文件）
         import catalog_qr
+        import catalog_service
         parser_argv = rest if rest else []
         import argparse
         parser = argparse.ArgumentParser(description="生成局域网手机访问地址的二维码（纯标准库）")
@@ -478,7 +479,7 @@ def main(argv=None):
         parser.add_argument("--svg", default="")
         parser.add_argument("--png", default="")
         ns = parser.parse_args(parser_argv)
-        text = ns.text or catalog_qr.default_text()
+        text = ns.text or catalog_service.lan_url()
         if len(text.encode("utf-8")) > 120:
             if sys.stderr is not None:
                 sys.stderr.write("文本过长（Byte 模式上限 120 字节）\n")

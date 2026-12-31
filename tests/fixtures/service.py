@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -62,10 +62,21 @@ class Client:
 
     def request(self, path, headers=None, body=None, method=None, host=HOST):
         conn = HTTPConnection(host, self.port, timeout=4)
+        phase, status = "send", None
         try:
             conn.request(method or ("GET" if body is None else "POST"), path, body, headers or {})
+            phase = "response"
             response = conn.getresponse()
-            return response.status, response.headers, response.read()
+            phase, status = "body", response.status
+            return status, response.headers, response.read()
+        except (OSError, HTTPException) as exc:
+            # unittest 自带用例名。只记阶段、状态和进程信息，绝不重发管理请求。
+            info = {"phase": phase, "http": status, "server_exit": self.process.poll(),
+                    "error": getattr(exc, "winerror", None) or getattr(exc, "errno", None)}
+            exc.request_diagnostic = info
+            if hasattr(exc, "add_note"):
+                exc.add_note(f"HTTP diagnostic {info}")
+            raise
         finally:
             conn.close()
 
@@ -76,14 +87,14 @@ class Client:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
-                raise RuntimeError("Test server exited: " + self.process.stdout.read())
+                raise RuntimeError(f"Test server exited during startup, rc={self.process.returncode}")
             try:
                 status, _, body = self.request("/__status")
             except OSError:
                 time.sleep(0.05)
                 continue
             if status != 200 or json.loads(body)["pid"] != self.process.pid:
-                raise RuntimeError(f"Unexpected server on {self.port}: {status} {body!r}")
+                raise RuntimeError(f"Unexpected server during startup, HTTP {status}")
             return
         raise TimeoutError("Test server did not start")
 
@@ -94,9 +105,9 @@ class Client:
         headers = {"Content-Type": "application/json", "X-Ringtone-Token": state["token"]}
         status, _, body = self.request("/__service", headers, b'{"action":"stop"}')
         if status != 200 or not json.loads(body)["accepted"]:
-            raise AssertionError(f"Stop rejected: {status} {body!r}")
+            raise AssertionError(f"Stop rejected, HTTP {status}")
         if self.process.wait(timeout=6) != 0 or self.state.exists():
-            raise AssertionError("Unclean server shutdown: " + self.process.stdout.read())
+            raise AssertionError(f"Unclean server shutdown, rc={self.process.returncode}")
 
 
 @contextmanager
@@ -127,7 +138,8 @@ def start_site(site, audio, *options, adapter=None):
             try:
                 yield client
             finally:
-                client.stop()
+                if proc.poll() is None or sys.exc_info()[0] is None:
+                    client.stop()
         finally:
             if proc.poll() is None:
                 proc.kill()

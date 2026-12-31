@@ -35,9 +35,9 @@ jobs:
       - name: 前端脚本语法检查
         run: node --check templates/catalog.js
 
-      - name: Python 与前端回归测试
+      - name: 源码和合成素材回归（完整目录与 ZIP 另行本地校验）
         shell: pwsh
         run: |
-          python -m unittest discover tests
+          python -m unittest discover tests -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tests/frontend/run.js

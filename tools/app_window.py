@@ -106,6 +106,64 @@ def no_browser():
     return _env_flag("RINGTONE_NO_BROWSER")
 
 
+def enable_dpi_awareness():
+    """在创建任何窗口前声明按显示器 DPI 感知，避免 125% / 150% 等系统缩放下整个窗口被位图拉伸导致字体和页面模糊。
+    优先 PerMonitorV2，其次 PerMonitor，最后 System DPI Aware；重复调用或已设置时返回 False，不影响运行。"""
+    if os.name != "nt":
+        return False
+    try:
+        fn = ctypes.windll.user32.SetProcessDpiAwarenessContext
+        fn.argtypes = [ctypes.c_void_p]
+        fn.restype = ctypes.c_bool
+        bits = ctypes.sizeof(ctypes.c_void_p) * 8
+        if fn(ctypes.c_void_p((-4) & ((1 << bits) - 1))):  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+            return True
+    except Exception:
+        pass
+    try:
+        if ctypes.windll.shcore.SetProcessDpiAwareness(2) == 0:  # PROCESS_PER_MONITOR_DPI_AWARE
+            return True
+    except Exception:
+        pass
+    try:
+        return bool(ctypes.windll.user32.SetProcessDPIAware())
+    except Exception:
+        return False
+
+
+def _dpi_scale():
+    """主屏缩放倍率（96 DPI = 1.0）。几何文件与窗口尺寸按 96 DPI 逻辑像素保存，创建/读取窗口时再换算为物理像素。"""
+    if os.name != "nt" or user32 is None:
+        return 1.0
+    dpi = 0
+    try:
+        fn = user32.GetDpiForSystem  # Win10 1607+
+        fn.restype = wintypes.UINT
+        fn.argtypes = []
+        dpi = int(fn())
+    except Exception:
+        dpi = 0
+    if not dpi:
+        try:
+            gdi32 = ctypes.WinDLL("gdi32")
+            gdi32.GetDeviceCaps.argtypes = [wintypes.HDC, ctypes.c_int]
+            gdi32.GetDeviceCaps.restype = ctypes.c_int
+            user32.GetDC.restype = wintypes.HDC
+            user32.GetDC.argtypes = [wintypes.HWND]
+            user32.ReleaseDC.restype = ctypes.c_int
+            user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+            dc = user32.GetDC(None)
+            if dc:
+                dpi = int(gdi32.GetDeviceCaps(dc, 88))  # LOGPIXELSX
+                user32.ReleaseDC(None, dc)
+        except Exception:
+            dpi = 0
+    try:
+        return max(1.0, min(4.0, (dpi or 96) / 96.0))
+    except Exception:
+        return 1.0
+
+
 # ---------------------------------------------------------------------------
 # Win32 / COM 基础声明
 # ---------------------------------------------------------------------------
@@ -439,8 +497,10 @@ def _work_area():
 
 
 def geom_default():
-    """默认几何：主屏工作区居中偏上，取 1120×760（工作区不够时缩小）。"""
+    """默认几何：主屏工作区居中偏上，取 1120×760 逻辑像素（工作区不够时缩小）。"""
     l, t, r, b = _work_area()
+    s = _dpi_scale()
+    l, t, r, b = int(round(l / s)), int(round(t / s)), int(round(r / s)), int(round(b / s))
     ww, wh = r - l, b - t
     w = min(DEFAULT_W, max(MIN_W, ww - 120))
     h = min(DEFAULT_H, max(MIN_H, wh - 120))
@@ -464,8 +524,10 @@ def geom_sanitize(data):
         return d
     if w < MIN_W or h < MIN_H or w > 20000 or h > 20000:
         return d
-    # 至少 120×60 的标题栏区域在工作区内
+    # 至少 120×60 的标题栏区域在工作区内（几何与工作区都换算到 96 DPI 逻辑像素比较）
     l, t, r, b = _work_area()
+    s = _dpi_scale()
+    l, t, r, b = int(round(l / s)), int(round(t / s)), int(round(r / s)), int(round(b / s))
     vis_w = min(x + w, r) - max(x, l)
     vis_h = min(y + h, b) - max(y, t)
     if vis_w < min(120, w) or vis_h < min(60, h):
@@ -488,19 +550,21 @@ def geom_load(path=None):
 
 
 def window_geom(hwnd):
-    """取当前窗口的还原态几何（最大化时用 GetWindowPlacement 的 normal 位置）。"""
+    """取当前窗口的还原态几何（最大化时用 GetWindowPlacement 的 normal 位置）；结果换算为 96 DPI 逻辑像素。"""
     rc = wintypes.RECT()
     if not user32.GetWindowRect(hwnd, ctypes.byref(rc)):
         return geom_default()
-    res = {"x": int(rc.left), "y": int(rc.top), "w": max(MIN_W, int(rc.right - rc.left)),
-           "h": max(MIN_H, int(rc.bottom - rc.top)), "maximized": bool(user32.IsZoomed(hwnd))}
+    s = _dpi_scale()
+    res = {"x": int(round(rc.left / s)), "y": int(round(rc.top / s)),
+           "w": max(MIN_W, int(round((rc.right - rc.left) / s))),
+           "h": max(MIN_H, int(round((rc.bottom - rc.top) / s))), "maximized": bool(user32.IsZoomed(hwnd))}
     if res["maximized"]:
         wp = WINDOWPLACEMENT()
         wp.length = ctypes.sizeof(WINDOWPLACEMENT)
         if user32.GetWindowPlacement(hwnd, ctypes.byref(wp)):
             n = wp.rcNormalPosition
-            res["x"], res["y"] = int(n.left), int(n.top)
-            res["w"], res["h"] = max(MIN_W, int(n.right - n.left)), max(MIN_H, int(n.bottom - n.top))
+            res["x"], res["y"] = int(round(n.left / s)), int(round(n.top / s))
+            res["w"], res["h"] = max(MIN_W, int(round((n.right - n.left) / s))), max(MIN_H, int(round((n.bottom - n.top) / s)))
     return res
 
 
@@ -822,8 +886,11 @@ class AppWindow(object):
         _ACTIVE_APP = self
         g = self._geom
         style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
+        s = _dpi_scale()
         self.hwnd = user32.CreateWindowExW(WS_EX_APPWINDOW, WINDOW_CLASS, self.title, style,
-                                           g["x"], g["y"], g["w"], g["h"], None, None, hinst, None)
+                                           int(round(g["x"] * s)), int(round(g["y"] * s)),
+                                           int(round(g["w"] * s)), int(round(g["h"] * s)),
+                                           None, None, hinst, None)
         if not self.hwnd:
             self._fatal = "CreateWindowExW failed: %d" % ctypes.get_last_error()
             return False
@@ -1402,8 +1469,9 @@ class AppWindow(object):
             if msg == WM_GETMINMAXINFO:
                 try:
                     mmi = ctypes.cast(lparam, ctypes.POINTER(MINMAXINFO)).contents
-                    mmi.ptMinTrackSize.x = MIN_W
-                    mmi.ptMinTrackSize.y = MIN_H
+                    s = _dpi_scale()
+                    mmi.ptMinTrackSize.x = int(round(MIN_W * s))
+                    mmi.ptMinTrackSize.y = int(round(MIN_H * s))
                 except Exception:
                     pass
                 return 0
@@ -1676,6 +1744,7 @@ def main(argv=None):
     if os.name != "nt":
         _out("FAIL not-windows")
         return 2
+    enable_dpi_awareness()
     ns = _parse(list(sys.argv[1:] if argv is None else argv))
     if not webview2_enabled():
         _out("FAIL disabled")

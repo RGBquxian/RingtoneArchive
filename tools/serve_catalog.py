@@ -8,9 +8,10 @@
 amr / wma / aiff / ape / qcp 等由可选的 ffmpeg 管道转码为 MP3（未安装时回退原始字节）。
 """
 import argparse
-import collections
+from contextlib import closing
 import hashlib
 import json
+import lzma
 import mimetypes
 import os
 import socket
@@ -21,6 +22,7 @@ import threading
 import time
 import urllib.parse
 import zipfile
+import zlib
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 # 直接运行、模块调用与 onedir 共用路径解析。推迟加载索引，使空目录也能查看 --help。
@@ -41,7 +43,7 @@ SOURCE_ROOT = DEFAULT_ROOT
 ROOT_IS_CUSTOM = False
 ROOT_OK = False
 ROOT_ERROR = ""
-_LIB_SIGNATURE = None  # library.json 的 (mtime_ns, size)，用于发现托盘/命令行/手工的外部改动
+_LIB_SIGNATURE = None  # library.json 的 (ino, mtime_ns, size)，用于发现托盘/命令行/手工的外部改动
 AUDIO_TYPES = {
     ".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".wav": "audio/wav",
     ".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac",
@@ -86,8 +88,7 @@ def _ffmpeg_download_worker():
         r = catalog_ffmpeg.download(progress_cb=cb)
         if r.get("ok"):
             refresh_ffmpeg()
-            with AUDIO_CACHE_LOCK:
-                AUDIO_CACHE.clear()
+            AUDIO_CACHE.clear()
             FFMPEG_DL.update({"status": "done", "path": r.get("path", ""), "error": ""})
         else:
             FFMPEG_DL.update({"status": "error", "error": r.get("error", "下载失败")})
@@ -95,26 +96,32 @@ def _ffmpeg_download_worker():
         FFMPEG_DL.update({"status": "error", "error": str(exc)})
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-# 转码/合成结果的内存 LRU 缓存（不落盘）：重复播放与 Range 分段请求直接命中。
-AUDIO_CACHE = collections.OrderedDict()
-AUDIO_CACHE_LOCK = threading.Lock()
-AUDIO_CACHE_MAX = 64
+# 只保护库路径与代号的快照。解压、转码和写入客户端时不占用库锁或缓存锁。
+LIBRARY_LOCK = threading.Lock()
+AUDIO_CACHE = audio.AudioCache()
+AUDIO_ERRORS = (OSError, zipfile.BadZipFile, KeyError, RuntimeError, ValueError, EOFError,
+                zlib.error, lzma.LZMAError)
 
 
-def cache_get(pid, entry):
-    with AUDIO_CACHE_LOCK:
-        hit = AUDIO_CACHE.get((pid, entry))
-        if hit is not None:
-            AUDIO_CACHE.move_to_end((pid, entry))
-        return hit
-
-
-def cache_put(pid, entry, value):
-    with AUDIO_CACHE_LOCK:
-        AUDIO_CACHE[(pid, entry)] = value
-        AUDIO_CACHE.move_to_end((pid, entry))
-        while len(AUDIO_CACHE) > AUDIO_CACHE_MAX:
-            AUDIO_CACHE.popitem(last=False)
+def playback_data(archive, info, ext, ctype, generation, identity):
+    """原生格式按需流式读取；需转换时先查已验证成员的成品，失败回退原始字节。"""
+    key = ext.lstrip(".")
+    if key in SYNTH_EXTS:
+        mode, target, engine = "synth", "audio/wav", key
+    elif key in FFMPEG_EXTS and FFMPEG:
+        mode, target, engine = "transcode", "audio/mpeg", FFMPEG
+    else:
+        return None, ctype, "native"
+    cache_key = (identity, mode, engine)
+    cached = AUDIO_CACHE.get(generation, cache_key)
+    if cached is not None:
+        return cached, target, mode
+    data = archive.read(info)
+    out = catalog_synth.synth_wav(data, key) if mode == "synth" else transcode_mp3(data)
+    if out:
+        AUDIO_CACHE.put(generation, cache_key, out)
+        return out, target, mode
+    return data, ctype, "native"
 
 
 def transcode_mp3(data):
@@ -198,7 +205,7 @@ def _check_root(root):
 def _library_signature():
     try:
         st = os.stat(lib.LIBRARY_FILE)
-        return (st.st_mtime_ns, st.st_size)
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
     except OSError:
         return None
 
@@ -208,8 +215,7 @@ def _refresh_root_state(root, custom):
     素材库换了（并且不是同一路径）就清空内存音频缓存，避免把旧素材库的转码结果给新目录用。"""
     global SOURCE_ROOT, ROOT_IS_CUSTOM, ROOT_OK, ROOT_ERROR
     if root != SOURCE_ROOT:
-        with AUDIO_CACHE_LOCK:
-            AUDIO_CACHE.clear()
+        AUDIO_CACHE.clear()
     SOURCE_ROOT = root
     ROOT_IS_CUSTOM = bool(custom)
     ROOT_OK, ROOT_ERROR = _check_root(root)
@@ -226,9 +232,10 @@ def refresh_root_check():
 def apply_library_root():
     """启动时应用 library.json 中的素材库目录（没有配置则用默认目录）。"""
     global _LIB_SIGNATURE
+    signature = _library_signature()
     root, custom = lib.configured_root(DEFAULT_ROOT)
     _refresh_root_state(root, custom)
-    _LIB_SIGNATURE = _library_signature()
+    _LIB_SIGNATURE = signature
     return SOURCE_ROOT, ROOT_OK, ROOT_ERROR
 
 
@@ -254,21 +261,23 @@ def set_library_root(path):
     ok, err = _check_root(root)
     if not ok:
         return False, err
-    try:
-        lib.save_root(root)
-    except OSError as exc:
-        return False, "保存素材库目录失败：%s" % exc
-    apply_library_root()
+    with LIBRARY_LOCK:
+        try:
+            lib.save_root(root)
+        except OSError as exc:
+            return False, "保存素材库目录失败：%s" % exc
+        apply_library_root()
     return True, ""
 
 
 def reset_library_root():
     """清除自定义素材库目录，恢复默认目录（索引 meta.source_root）。"""
-    try:
-        lib.reset_root()
-    except OSError as exc:
-        return False, "恢复默认素材库目录失败：%s" % exc
-    apply_library_root()
+    with LIBRARY_LOCK:
+        try:
+            lib.reset_root()
+        except OSError as exc:
+            return False, "恢复默认素材库目录失败：%s" % exc
+        apply_library_root()
     return True, ""
 
 
@@ -276,18 +285,19 @@ def library_info():
     """供 /__status 输出的素材库信息（每次重新核对目录可用性，并同步 library.json 的外部改动）。
     root_rev：素材库配置版本（目录 + library.json 的时间戳），前端把它拼进 /__audio URL 的 v 参数，
     切换素材库后 URL 变化，浏览器不会命中上一个素材库缓存过的音频响应。"""
-    sync_library_root()
-    refresh_root_check()
-    stamp = str(lib.load_config().get("updated_at") or "")
-    rev = hashlib.md5((SOURCE_ROOT + "|" + stamp).encode("utf-8")).hexdigest()[:8]
-    return {
-        "source_root": SOURCE_ROOT,
-        "default_root": DEFAULT_ROOT,
-        "root_ok": ROOT_OK,
-        "root_custom": ROOT_IS_CUSTOM,
-        "root_error": ROOT_ERROR,
-        "root_rev": rev,
-    }
+    with LIBRARY_LOCK:
+        sync_library_root()
+        refresh_root_check()
+        stamp = str(lib.load_config().get("updated_at") or "")
+        rev = hashlib.md5((SOURCE_ROOT + "|" + stamp).encode("utf-8")).hexdigest()[:8]
+        return {
+            "source_root": SOURCE_ROOT,
+            "default_root": DEFAULT_ROOT,
+            "root_ok": ROOT_OK,
+            "root_custom": ROOT_IS_CUSTOM,
+            "root_error": ROOT_ERROR,
+            "root_rev": rev,
+        }
 
 
 def zip_path(pid):
@@ -428,25 +438,60 @@ class Handler(SimpleHTTPRequestHandler):
             return
         super().do_GET()
 
+    def _service_body_length(self):
+        """已返回拒绝响应时返回 None，只有通过授权和长度检查才允许解析正文。"""
+        if not self.check_access(write=True):
+            return None
+        if not ACCESS.manages(self.headers):
+            self.denied()
+            return None
+        content_type = (access.header(self.headers, "Content-Type") or "").partition(";")[0]
+        if content_type.strip().lower() != "application/json":
+            self.send_json({"ok": False, "error": "需要 application/json"}, 415)
+            return None
+        length = access.header(self.headers, "Content-Length") or ""
+        if ("Transfer-Encoding" in self.headers or not length.isascii() or not length.isdecimal()
+                or len(length) > 5 or not 0 < int(length) <= 4096):
+            self.send_json({"ok": False, "error": "无效的请求长度"}, 400)
+            return None
+        return int(length)
+
+    def _discard_rejected_body(self):
+        """Windows 上带未读正文关闭连接会丢失已发出的 403/415/400。只丢弃，不解析。"""
+        self.close_connection = True
+        length = access.header(self.headers, "Content-Length") or ""
+        if ("Transfer-Encoding" in self.headers or len(length) > 5
+                or not length.isascii() or not length.isdecimal()):
+            return
+        # 响应已经发出。给分开发送的小正文留出收尾时间，慢速分块不能延长总期限。
+        remaining = min(int(length), 8192)
+        deadline = time.monotonic() + 0.25
+        try:
+            self.wfile.flush()
+            while remaining:
+                wait = deadline - time.monotonic()
+                if wait <= 0:
+                    break
+                self.connection.settimeout(wait)
+                chunk = self.rfile.read1(remaining)
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            # 已关闭或超时，无第二次响应。
+            pass
+
     def do_POST(self):
         if self.path != "/__service":
             self.send_error(404, "not found")
             return
-        if not self.check_access(write=True):
-            return
-        if not ACCESS.manages(self.headers):
-            return self.denied()
-        content_type = (access.header(self.headers, "Content-Type") or "").partition(";")[0]
-        if content_type.strip().lower() != "application/json":
-            return self.send_json({"ok": False, "error": "需要 application/json"}, 415)
-        length = access.header(self.headers, "Content-Length") or ""
-        if ("Transfer-Encoding" in self.headers or not length.isascii() or not length.isdecimal()
-                or len(length) > 5 or not 0 < int(length) <= 4096):
-            return self.send_json({"ok": False, "error": "无效的请求长度"}, 400)
+        length = self._service_body_length()
+        if length is None:
+            return self._discard_rejected_body()
         try:
-            raw = self.rfile.read(int(length))
+            raw = self.rfile.read(length)
             payload = json.loads(raw.decode("utf-8"))
-            if len(raw) != int(length) or not isinstance(payload, dict):
+            if len(raw) != length or not isinstance(payload, dict):
                 raise ValueError
         except (ValueError, RecursionError):
             return self.send_json({"ok": False, "error": "无效的请求内容"}, 400)
@@ -515,7 +560,8 @@ class Handler(SimpleHTTPRequestHandler):
         报告写在该服务的数据目录（源码运行 = 工作区 .workbuddy/；打包运行 = %LOCALAPPDATA%\\RingtoneArchive\\）。"""
         try:
             import catalog_diag as diag
-            path, summary = diag.export_report()
+            import catalog_service as service
+            path, summary = diag.export_report(snapshot=service.diag_snapshot())
             # 文件名回归相对（只给 catalog_diag_YYYYMMDD-HHMM[-n].txt），避免局域网手机端拿到整条本机路径以外的东西
             self.send_json({"ok": True, "action": "diag", "file": os.path.basename(path), "path": path,
                             "summary": summary,
@@ -621,8 +667,7 @@ class Handler(SimpleHTTPRequestHandler):
             import catalog_ffmpeg
             result = catalog_ffmpeg.remove() if action == "ffmpeg_remove" else catalog_ffmpeg.enable()
             refresh_ffmpeg()
-            with AUDIO_CACHE_LOCK:
-                AUDIO_CACHE.clear()
+            AUDIO_CACHE.clear()
             FFMPEG_DL.update({"status": "idle", "error": "", "bytes": 0, "path": ""})
             return self.send_json(dict(result, action=action, ffmpeg=bool(FFMPEG)), 200 if result["ok"] else 400)
         FFMPEG_DL.update({"status": "downloading", "bytes": 0, "error": "", "path": ""})
@@ -693,17 +738,18 @@ class Handler(SimpleHTTPRequestHandler):
             return
         ext = os.path.splitext(name.lower())[1]
         ctype = AUDIO_TYPES.get(ext) or mimetypes.guess_type(name)[0] or "application/octet-stream"
-        # 先同步外部改动（托盘/命令行可能刚改了 library.json），再核对目录可用性
-        sync_library_root()
-        refresh_root_check()
-        zpath = zip_path(pid)
-        if not ROOT_OK:
+        with LIBRARY_LOCK:
+            root = sync_library_root()
+            zpath = zip_path(pid)
+            generation = AUDIO_CACHE.generation
+        root_ok, root_error = _check_root(root)
+        if not root_ok:
             # 第 22 项：素材库目录不可用（未设置/目录不存在/没有索引中的 zip）→ 409，
             # 响应体里带中文原因，页面据此提示「设置素材库目录」，不和「单个文件缺失」混为一谈。
-            msg = (ROOT_ERROR or "素材库目录不可用") if self.local else "素材库目录不可用，请在电脑上检查"
+            msg = (root_error or "素材库目录不可用") if self.local else "素材库目录不可用，请在电脑上检查"
             result = {"ok": False, "error": msg, "root_ok": False, "root_error": msg}
             if self.local:
-                result["source_root"] = SOURCE_ROOT
+                result["source_root"] = root
             return self.send_json(result, 409)
         if not zpath:
             return self.send_error(404, "archive unavailable")
@@ -712,67 +758,58 @@ class Handler(SimpleHTTPRequestHandler):
                 info = audio.find_entry(zf, rel, expected_size)
                 if info is None:
                     return self.send_error(404, "registered audio not found")
-                data = zf.read(info)
-                entry = (zpath, info.filename, info.CRC, info.file_size)
+                identity = audio.member_key(zf, info, pid, zpath)
+                data, ctype, mode = playback_data(zf, info, ext, ctype, generation, identity)
+                # 转换格式的长度以实际输出为准；原生格式在解压前就能拒绝越界请求。
+                size = info.file_size if data is None else len(data)
+                span = audio.byte_span(self.headers.get("Range"), size)
+                if span is None:
+                    self.send_response(416)
+                    self.send_header("Content-Range", "bytes */%d" % size)
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Cache-Control", "private, no-store")
+                    self.end_headers()
+                    return
+                start, stop, _ = span
+                if data is None:
+                    chunks = audio.native_chunks(zf, info, start, stop, AUDIO_CACHE, generation, identity)
+                else:
+                    chunks = audio.memory_chunks(data, start, stop)
+                with closing(chunks):
+                    self._send_audio(chunks, size, span, ctype, mode)
+        except ConnectionError:
+            self.close_connection = True
         except FileNotFoundError:
             self.send_error(404, "archive not found in library")
-            return
-        except (OSError, zipfile.BadZipFile, KeyError, RuntimeError, ValueError, EOFError):
+        except AUDIO_ERRORS:
             self.send_error(404, "archive unavailable")
-            return
-        # 非原生格式：内置合成器生成 WAV，或 ffmpeg 管道转 MP3（均在内存中完成，不写磁盘）。
-        # 缺少 ffmpeg 或文件损坏时保持原样返回，由前端提示不可试听。
-        mode = "native"
-        key = ext.lstrip(".")
-        if key in SYNTH_EXTS or (key in FFMPEG_EXTS and FFMPEG):
-            cached = cache_get(pid, entry)
-            if cached:
-                data, ctype, mode = cached
-            elif key in SYNTH_EXTS:
-                out = catalog_synth.synth_wav(data, key)
-                if out:
-                    data, ctype, mode = out, "audio/wav", "synth"
-                    cache_put(pid, entry, (data, ctype, mode))
-            else:
-                out = transcode_mp3(data)
-                if out:
-                    data, ctype, mode = out, "audio/mpeg", "transcode"
-                    cache_put(pid, entry, (data, ctype, mode))
-        # 仅允许同源试听，保留播放器 Range 请求。
-        range_header = self.headers.get("Range", "")
-        start, end = 0, len(data) - 1
-        if range_header.startswith("bytes="):
-            try:
-                spec = range_header[6:].split(",", 1)[0].strip()
-                left, right = spec.split("-", 1)
-                if left:
-                    start = int(left)
-                    if right:
-                        end = int(right)
-                else:
-                    count = int(right)
-                    start = max(0, len(data) - count)
-                end = min(end, len(data) - 1)
-                if start < 0 or start > end or start >= len(data):
-                    self.send_error(416, "invalid range")
-                    return
-                self.send_response(206)
-                body = data[start:end + 1]
-                self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, len(data)))
-            except (ValueError, IndexError):
-                self.send_response(200)
-                body = data
-        else:
-            self.send_response(200)
-            body = data
+
+    def _send_audio(self, chunks, size, span, ctype, mode):
+        # 先尝试读首块；损坏的本地文件头、首块错误等仍可在发响应头前返回 404。
+        first = next(chunks, b"")
+        start, stop, partial = span
+        self.send_response(206 if partial else 200)
+        if partial:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, stop - 1, size))
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(stop - start))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Cache-Control", "private, no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Audio-Mode", mode)
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(first)
+            for chunk in chunks:
+                self.wfile.write(chunk)
+        except ConnectionError:
+            # 浏览器拖动时会取消旧请求。退出迭代，让外层立即释放 ZIP 句柄。
+            self.close_connection = True
+        except AUDIO_ERRORS as exc:
+            # 已发出头部，不能拼入第二条 HTTP 响应。长度不足使客户端能识别截断。
+            self.close_connection = True
+            self.log_error("audio stream interrupted: %s", type(exc).__name__)
 
     def log_message(self, fmt, *args):
         if getattr(self, "path", "").startswith("/__audio"):
@@ -841,9 +878,9 @@ def reload_index():
     index = _paths.load_index(INDEX_DIR, runtime=True)
     packages = {p["id"]: p for p in index["packages"]}
     default = _paths.default_source(meta=index.get("meta", {}))
-    PACKAGES, DEFAULT_ROOT = packages, default
-    apply_library_root()
-    with AUDIO_CACHE_LOCK:
+    with LIBRARY_LOCK:
+        PACKAGES, DEFAULT_ROOT = packages, default
+        apply_library_root()
         AUDIO_CACHE.clear()
 
 

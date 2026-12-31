@@ -1,4 +1,5 @@
 """构建期专用。站点、onedir、安装清单及最终分享包共用同一份准入规则。"""
+import hashlib
 import io
 import os
 from pathlib import Path, PurePosixPath
@@ -24,6 +25,7 @@ FORBIDDEN = AUDIO_EXT | {".zip", ".7z", ".rar", ".tar", ".gz", ".log", ".bak", "
                          ".sqlite", ".sqlite3", ".db", ".part", ".tmp", ".m4b", ".caf", ".au"}
 RUNTIME_ZIP = "_internal/base_library.zip"
 EXE = "RingtoneArchive.exe"
+SUMS_NAME = "SHA256SUMS.txt"
 REQUIRED_SITE = {"embed_index.json", "catalog.html", "catalog_data.js"}
 
 
@@ -101,8 +103,12 @@ def _walk(directory, *, skip_legacy=False):
 
 def check_source(directory, *, skip_legacy=False):
     """正式构建前拒绝污染源。原始索引和研究表允许留在源目录，不在暂存白名单中。"""
+    assets = set()
     for rel, _ in _walk(directory, skip_legacy=skip_legacy):
         _check_path(rel)
+        if paths.is_site_asset(rel):
+            assets.add(rel)
+    return assets
 
 
 def check_site(directory):
@@ -120,8 +126,51 @@ def _require_site(names):
         raise UnsafeRelease("站点不完整：" + ", ".join(sorted(missing or {"files/p*.js"})))
 
 
-def app_files(directory):
-    """只返回完整核验过的相对文件名，供 Inno 与 ZIP 使用。"""
+def _same_contents(first, second):
+    """时间戳、文件长度相同也要比对内容。按块读取，避免大文件占用过多内存。"""
+    with first.open("rb") as a, second.open("rb") as b:
+        while True:
+            chunk = a.read(128 * 1024)
+            if chunk != b.read(128 * 1024):
+                return False
+            if not chunk:
+                return True
+
+
+def _runtime_index(path):
+    data = paths.read_json(path)
+    if not isinstance(data, dict) or not isinstance(data.setdefault("meta", {}), dict):
+        raise UnsafeRelease("索引结构无效：" + path.name)
+    # build_exe --source-root 只允许覆盖素材库位置，其余字段必须来自同一份索引。
+    data["meta"].pop("source_root", None)
+    return data
+
+
+def _compare_site(source, site, expected, actual, projection=None):
+    missing = sorted(expected - actual)
+    extra = sorted(actual - expected)
+    if missing or extra:
+        detail = []
+        if missing:
+            detail.append("缺少 " + ", ".join(missing[:5]))
+        if extra:
+            detail.append("多出 " + ", ".join(extra[:5]))
+        raise UnsafeRelease("目录版站点清单与所选索引不一致，请重新构建：" + "，".join(detail))
+    # 公开副本只有路径脱敏及由此产生的页面、Worker 版本差异。独立重算预期字节。
+    replacements = projection(source) if projection else {}
+    for rel, payload in replacements.items():
+        if (site / rel).read_bytes() != payload:
+            raise UnsafeRelease("发行站点内容不一致，请重新构建：" + rel)
+    for rel in sorted(expected - replacements.keys()):
+        if not _same_contents(source / rel, site / rel):
+            raise UnsafeRelease("目录版文件与所选索引内容不一致，请重新构建：" + rel)
+    if not projection and _runtime_index(source / "index.json") != _runtime_index(site / "embed_index.json"):
+        raise UnsafeRelease("embed_index.json 与所选索引不一致，请重新构建")
+
+
+def app_files(directory, source=None, *, projection=None):
+    """核验目录版清单。有源索引时，拒绝混用旧分片、旧封面或不同版本的站点。"""
+    expected = check_source(source) if source is not None else None
     names = set()
     for rel, p in _walk(directory):
         _app_file(rel)
@@ -130,8 +179,45 @@ def app_files(directory):
         names.add(rel)
     if EXE not in names:
         raise UnsafeRelease("缺少 " + EXE)
-    _require_site({n[len("_internal/index/"):] for n in names if n.startswith("_internal/index/")})
+    site_names = {n[len("_internal/index/"):] for n in names if n.startswith("_internal/index/")}
+    _require_site(site_names)
+    if expected is not None:
+        _compare_site(Path(source), Path(directory) / "_internal/index", expected,
+                      site_names - {"embed_index.json"}, projection)
     return sorted(names)
+
+
+def _verify_sums(z, prefix, members):
+    """从已写好的 ZIP 逐项复算，捕获生成清单到压缩之间的文件变化。"""
+    sums = z.getinfo(prefix + SUMS_NAME)
+    # 每行最多 64 位十六进制、两个空格、UTF-8 文件名和 CRLF。
+    limit = sum(68 + len(name.encode("utf-8")) for name in members)
+    if sums.file_size > limit:
+        raise UnsafeRelease("SHA256SUMS.txt 超出清单长度")
+    digests = {}
+    try:
+        lines = z.read(sums).decode("utf-8").splitlines()
+    except UnicodeError as exc:
+        raise UnsafeRelease("SHA256SUMS.txt 非 UTF-8") from exc
+    for line in lines:
+        match = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+        if not match:
+            raise UnsafeRelease("SHA256SUMS.txt 行格式错误")
+        digest, name = match.groups()
+        if name in digests or name not in members:
+            raise UnsafeRelease("SHA256SUMS.txt 存在重复或清单外条目：" + name)
+        digests[name] = digest
+    missing = members - digests.keys()
+    if missing:
+        raise UnsafeRelease("SHA256SUMS.txt 缺少条目：" + ", ".join(sorted(missing)[:5]))
+    for name, expected in digests.items():
+        digest = hashlib.sha256()
+        with z.open(prefix + name) as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        if digest.hexdigest() != expected:
+            raise UnsafeRelease("ZIP 内容与 SHA256SUMS.txt 不一致：" + name)
+    return digests
 
 
 def check_archive(filename, top, expected, extras):
@@ -161,6 +247,8 @@ def check_archive(filename, top, expected, extras):
                     _check_runtime_zip(io.BytesIO(z.read(item)))
         if seen != set(expected) | set(extras):
             raise UnsafeRelease("发布包内容与审核清单不一致")
+        if SUMS_NAME in seen:
+            return _verify_sums(z, prefix, seen - {SUMS_NAME})
 
 
 def append_errors(errors, checker, *args):

@@ -1,18 +1,18 @@
 """校验真实发布快照和临时构建产物。
 
-validate_catalog.py 检查源索引的包 ID 唯一性、files.jsonl 的父包引用、
-目录页/数据文件/分片是否存在，并用 testzip 抽检前 20 个 ZIP。
-这里直接解析生成的 JS，逐条清点各子包归属，另用临时数据跑真实生成器。
+validate_catalog.py 逐条对照源索引与分片，可选择抽检或全检 ZIP。
+这里独立清点生成的 JS 和子包归属，另用临时数据跑真实生成器。
 """
 import io
 import json
 import tempfile
 import unittest
 from collections import Counter
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 from pathlib import Path
 
-from tools import build_catalog
+from tools import build_catalog, pwa_assets
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "index"
@@ -42,8 +42,10 @@ def check_owners(case, directory, data):
     case.assertTrue(all(parent in parents for parent, _ in expected))
     actual = Counter()
     total = 0
+    audio = {p["id"]: p["audio"] for p in data["packages"]}
     for pid in sorted(parents):
-        rows = shard(directory, pid)
+        rows = shard(directory, pid) if audio[pid] else []
+        case.assertEqual(len(rows), audio[pid], pid)
         total += len(rows)
         for row in rows:
             case.assertEqual(row["p"], pid)
@@ -63,23 +65,38 @@ class PublishedCatalogTests(unittest.TestCase):
 
     def test_catalog_structure(self):
         data = self.data
-        for key, count in (("packages", 1103), ("subpackages", 585)):
+        # 以本次源索引及独立补充表为依据。追加包后不必手工改旧版的固定总数。
+        raw = json.loads((INDEX / "index.json").read_text(encoding="utf-8"))
+        path = INDEX / "split_supplement.json"
+        extra = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        packages = raw["packages"]
+        self.assertTrue(packages)
+        self.assertEqual({p["id"] for p in data["packages"]}, {p["id"] for p in packages})
+        subs = raw.get("subpackages", []) + extra.get("subpackages", [])
+        self.assertEqual({s["id"] for s in data["subpackages"]}, {s["id"] for s in subs})
+        for key, count in (("packages", len(packages)), ("subpackages", len(subs))):
             self.assertIsInstance(data[key], list)
             self.assertEqual(len(data[key]), count)
             self.assertEqual(data["stats"][key], count)
-        self.assertEqual(data["file_index"], {"dir": "files", "packages": 1103, "count": 130107})
-        self.assertEqual(data["stats"]["supplement_subpackages"], 128)
+        self.assertEqual(data["file_index"], {"dir": "files",
+                         "packages": sum(p["audio_count"] > 0 for p in packages),
+                         "count": sum(p["audio_count"] for p in packages)})
+        self.assertEqual(data["stats"]["supplement_subpackages"], len(extra.get("subpackages", [])))
         self.assertEqual(data["labels"]["kind"]["ringtone"], "来电铃声")
 
     def test_all_subpackage_counts(self):
         check_owners(self, INDEX, self.data)
 
     def test_p0026_and_p0065_directories(self):
-        for pid, names, counts in (
-            ("p0026", ["DEXP Larus S3", "DEXP Larus C5"], [29, 21]),
-            ("p0065", [f"ThemeAKA{i}" for i in range(1, 5)], [5, 5, 5, 5]),
+        known = {p["path"]: p["id"] for p in self.data["packages"]}
+        for path, pid, names, counts in (
+            ("DEXP/DEXP功能机系列（2款）.zip", "p0026", ["DEXP Larus S3", "DEXP Larus C5"], [29, 21]),
+            ("LG/LG AKA专属.zip", "p0065", [f"ThemeAKA{i}" for i in range(1, 5)], [5, 5, 5, 5]),
         ):
             with self.subTest(pid=pid):
+                if path not in known:
+                    self.skipTest("自建库无此历史样本：" + path)
+                self.assertEqual(known[path], pid)
                 ids = {name: f"{pid}-s{i:02}" for i, name in enumerate(names, 1)}
                 rows = shard(INDEX, pid)
                 self.assertEqual(Counter(f["sp"] for f in rows), dict(zip(ids.values(), counts)))
@@ -123,6 +140,91 @@ class CatalogBuildTests(unittest.TestCase):
                   {"packages": {"p0065": {"subpackage_count": 4}}, "subpackages": self.subs})
         with redirect_stdout(io.StringIO()):
             build_catalog.main(["--index-dir", str(self.out), "--source-root", str(self.out.parent)])
+
+    def test_pwa_matches_real_bytes_and_updates_when_only_one_shard_changes(self):
+        self.build()
+        data = catalog(self.out)
+        worker = (self.out / pwa_assets.WORKER).read_text(encoding="utf-8")
+        version = data["cache_version"]
+        self.assertIn('const VERSION = "' + version + '"', worker)
+        self.assertIn('src="catalog_data.js?v=' + version + '"',
+                      (self.out / "catalog.html").read_text(encoding="utf-8"))
+        digests = json.loads(worker.split("const DIGESTS = ", 1)[1].split(";", 1)[0])
+        self.assertEqual(set(digests), {"files/p0026.js", "files/p0065.js", "catalog.html",
+                                       "catalog_data.js", "manifest.json", "icon.svg",
+                                       "icon-192.png", "icon-512.png", "icon-maskable-512.png"})
+        for name, value in digests.items():
+            self.assertEqual(pwa_assets.integrity((self.out / name).read_bytes()), value, name)
+        self.assertEqual(data["shard_integrity"]["p0026"], digests["files/p0026.js"])
+        # 生成时间及目录其他字段保持不变，只有分片内容改变。
+        data.pop("cache_version")
+        shards = data.pop("shard_integrity")
+        shards["p0026"] = pwa_assets.integrity(b"changed")
+        templates = ROOT / "templates"
+        plan = pwa_assets.plan(self.out, templates)
+        new = pwa_assets.publish(self.out, templates, data, shards, plan)
+        self.assertNotEqual(version, new)
+
+    def test_pwa_preserves_custom_worker_and_icon_across_rebuilds(self):
+        self.build()
+        for name in ("icon.svg", pwa_assets.WORKER):
+            (self.out / name).write_bytes(b"my customization")
+        for _ in range(2):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                self.build()
+            receipt = json.loads((self.out / pwa_assets.RECEIPT).read_text(encoding="utf-8"))
+            for name in ("icon.svg", pwa_assets.WORKER):
+                self.assertIn(name, err.getvalue())
+                self.assertNotIn(name, receipt)
+                self.assertEqual((self.out / name).read_bytes(), b"my customization")
+
+    def test_pwa_recovers_interrupted_publication_and_keeps_concurrent_edits(self):
+        self.build()
+        templates = ROOT / "templates"
+        original = pwa_assets.write_if_changed
+        plan = pwa_assets.plan(self.out, templates)
+        plan.files["icon.svg"] = b"<svg><!-- updated --></svg>"
+        def interrupted(path, content):
+            if path.name == pwa_assets.WORKER:
+                raise OSError("interrupted")
+            original(path, content)
+
+        with patch.object(pwa_assets, "write_if_changed", interrupted), self.assertRaises(OSError):
+            pwa_assets.publish(self.out, templates, {"generated_at": "fixed"}, {}, plan)
+        self.assertEqual((self.out / "icon.svg").read_bytes(), plan.files["icon.svg"])
+        self.assertEqual(pwa_assets.plan(self.out, templates).custom, [])
+        self.build()
+        self.assertEqual((self.out / "icon.svg").read_bytes(), (templates / "pwa" / "icon.svg").read_bytes())
+        plan = pwa_assets.plan(self.out, templates)
+        (self.out / "icon.svg").write_bytes(b"user edited during build")
+        with self.assertRaisesRegex(ValueError, "icon.svg"):
+            pwa_assets.publish(self.out, templates, catalog(self.out), {}, plan)
+        self.assertEqual((self.out / "icon.svg").read_bytes(), b"user edited during build")
+
+    def test_pwa_detects_bytes_changed_after_publication(self):
+        self.build()
+        data = catalog(self.out)
+        parts = {"p0026.js", "p0065.js"}
+        pwa_assets.verify(self.out, data, parts)
+        for name in ("catalog.html", "files/p0065.js", "manifest.json", "catalog_data.js", "service-worker.js"):
+            with self.subTest(name=name):
+                target = self.out / name
+                original = target.read_bytes()
+                target.write_bytes(original + b" ")
+                with self.assertRaises(ValueError):
+                    pwa_assets.verify(self.out, data, parts)
+                target.write_bytes(original)
+
+    def test_pwa_unrecognized_existing_worker_is_never_adopted(self):
+        worker = self.out / pwa_assets.WORKER
+        worker.write_bytes(b"site-specific script")
+        with redirect_stderr(io.StringIO()) as err:
+            self.build()
+        self.assertIn(pwa_assets.WORKER, err.getvalue())
+        self.assertEqual(worker.read_bytes(), b"site-specific script")
+        receipt = json.loads((self.out / pwa_assets.RECEIPT).read_text(encoding="utf-8"))
+        self.assertNotIn(pwa_assets.WORKER, receipt)
 
     def test_supplement_reaches_written_shards(self):
         self.build()

@@ -2,7 +2,7 @@
 
 async function main() {
   let passed = 0, failed = 0;
-  for (const suite of ['search', 'subpackage', 'export', 'backup', 'access']) {
+  for (const suite of ['search', 'subpackage', 'export', 'backup', 'access', 'pwa', 'playback']) {
     const tests = Object.entries(require('./' + suite + '.test.js'));
     if (!tests.length) throw Error('Empty test suite: ' + suite);
     for (const [name, test] of tests) {

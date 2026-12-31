@@ -1,11 +1,15 @@
 """管理接口的本机授权与局域网只读会话。全部请求发往隔离的测试服务。"""
 import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
 from email.message import Message
 from urllib.parse import urlsplit
 from unittest.mock import patch
 
-from fixtures.service import running_service
+from fixtures.service import ROOT, running_service
+from tools import catalog_access
 from tools.catalog_access import Access
 
 
@@ -93,3 +97,49 @@ class AccessTests(unittest.TestCase):
                         self.assertEqual(status, 404)
                         self.assertNotIn(b"private", body)
                 self.assertEqual(c.request("/index/catalog.html?v=1", method=method)[0], 200)
+
+
+class PrivateStateTests(unittest.TestCase):
+    def test_replacement_is_private_and_removable(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            state = Path(temp) / "service.json"
+            for value in ("first", "second"):
+                catalog_access.private_write(state, value)
+                self.assertEqual(state.read_text(encoding="utf-8"), value)
+                self.assertEqual(list(state.parent.iterdir()), [state])
+                if os.name == "nt":
+                    self._check_windows_acl(state)
+                else:
+                    self.assertEqual(state.stat().st_mode & 0o777, 0o600)
+            state.unlink()
+
+    def _check_windows_acl(self, state):
+        import ctypes as c
+        adv = c.WinDLL("advapi32", use_last_error=True)
+        size, text = c.c_ulong(), c.c_wchar_p()
+        adv.GetFileSecurityW(str(state), 4, None, 0, c.byref(size))
+        self.assertGreater(size.value, 0)
+        descriptor = c.create_string_buffer(size.value)
+        self.assertTrue(adv.GetFileSecurityW(str(state), 4, descriptor, len(descriptor), c.byref(size)))
+        self.assertTrue(adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor, 1, 4, c.byref(text), None))
+        try:
+            # 只有一个受保护的当前账户 ACE，不能退回继承目录权限或 OWNER RIGHTS 别名。
+            self.assertTrue(text.value == "D:P(A;;FA;;;" + catalog_access._user_sid() + ")")
+        finally:
+            c.WinDLL("kernel32").LocalFree(text)
+
+    def test_acl_failure_never_commits_credentials(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            state = Path(temp) / "service.json"
+            state.write_bytes(b"previous")
+
+            def refuse(filename):
+                self.assertEqual(Path(filename).read_bytes(), b"")
+                raise PermissionError("seal denied")
+
+            with patch.object(catalog_access, "_owner_only", side_effect=refuse):
+                with self.assertRaisesRegex(PermissionError, "seal denied"):
+                    catalog_access.private_write(state, "sensitive")
+            self.assertEqual(state.read_bytes(), b"previous")
+            self.assertEqual(list(state.parent.iterdir()), [state])

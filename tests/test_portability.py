@@ -84,7 +84,7 @@ class PortableCatalogTests(unittest.TestCase):
                 code, _, body = client.request("/index/" + name + "?test=1")
                 self.assertEqual(code, 200)
                 self.assertEqual(body, (self.index / name).read_bytes())
-            for name in ("index.json", "files.jsonl"):
+            for name in ("index.json", "files.jsonl", "pwa_managed.json"):
                 self.assertEqual(client.request("/index/" + name)[0], 404)
             code, _, body = client.get_audio(p="p0001")
             self.assertEqual(code, 200)

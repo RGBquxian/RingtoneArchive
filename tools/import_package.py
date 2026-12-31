@@ -22,10 +22,12 @@ import tempfile
 import time
 
 if __package__:
-    from . import catalog_paths as paths
+    from . import catalog_references, catalog_paths as paths, import_recovery as recovery
     from .catalog_audio import AUDIO_EXT
 else:
     import catalog_paths as paths
+    import catalog_references
+    import import_recovery as recovery
     from catalog_audio import AUDIO_EXT
 
 HERE = paths.SITE_ROOT
@@ -101,20 +103,25 @@ def _report(path, data):
 
 
 @contextmanager
-def _exclusive(lock):
-    """在每个资源所在目录独占登记，不允许另一项入库交叉提交。"""
+def _exclusive(lock, report):
+    """两处资源锁写入同一事务标识。进程中断后只允许经核验的事务释放自己的锁。"""
+    owner = recovery.identity(report)
     try:
         fp = lock.open("x", encoding="utf-8")
     except FileExistsError:
         raise RuntimeError("已有导入或上次异常中断，先核对锁文件和报告：" + str(lock)) from None
     try:
         with fp:
-            fp.write(str(os.getpid()))
+            json.dump(owner, fp)
+            fp.flush()
+            os.fsync(fp.fileno())
         yield
     finally:
         try:
-            lock.unlink()
-        except OSError as exc:
+            if (report.get("status") != "recovery_required"
+                    and recovery.lock_owner(lock) == owner):
+                lock.unlink()
+        except (OSError, ValueError) as exc:
             print("导入锁未释放：%s" % exc, file=sys.stderr)
 
 
@@ -172,15 +179,16 @@ def _commit(dest, staged, index, candidate, report_path, report):
     with ExitStack() as undo:
         if dest.exists():
             _move(dest, old_zip)
-            undo.callback(_move, old_zip, dest)
+            undo.callback(recovery.move_without_overwrite, old_zip, dest, report["before"]["zip"])
         _move(staged, dest)
-        undo.callback(_move, dest, staged)
+        undo.callback(recovery.move_without_overwrite, dest, staged, report["after"]["zip"])
+        _report(report_path, dict(report, step="zip_installed"))
         if index.exists():
             _move(index, old_index)
-            undo.callback(_move, old_index, index)
+            undo.callback(recovery.move_without_overwrite, old_index, index, report["before"]["index"])
         _move(candidate, index)
-        undo.callback(_move, index, candidate)
-        _report(report_path, dict(report, status="success", finished_at=_now()))
+        undo.callback(recovery.move_without_overwrite, index, candidate, report["after"]["index"])
+        _report(report_path, dict(report, status="success", step="both_installed", finished_at=_now()))
         undo.pop_all()
 
 
@@ -197,9 +205,10 @@ def _transaction(src, library, index, dest, replace, private, report):
         if before and (not dest.is_file() or src.samefile(dest)):
             raise ValueError("目标不是普通文件或与原文件相同")
         original = _signature(index / "index.json")
-        for parent in (dest.parent, index.parent):
-            area = Path(tempfile.mkdtemp(dir=parent, prefix=".ringtone-stage-"))
-            areas.append((parent, area))
+        report["before"] = {"zip": recovery.fingerprint(dest), "index": recovery.fingerprint(index)}
+        for area in recovery.areas(dest, index, private.name):
+            area.mkdir()
+            areas.append((area.parent, area))
         staged = areas[0][1] / "incoming.part"  # 素材库扫描器不会把它当作另一个 ZIP
         candidate = areas[1][1] / "candidate"
         report.update(status="staging", staged=str(staged), candidate=str(candidate))
@@ -209,13 +218,27 @@ def _transaction(src, library, index, dest, replace, private, report):
         report.update(zip_entries=entries, audio_files=audio)
         _seed(index, candidate, private)
         with log_path.open("w", encoding="utf-8") as log:
-            _build(candidate, library, dest, staged, log)
+            try:
+                _build(candidate, library, dest, staged, log)
+            except subprocess.CalledProcessError as exc:
+                if (exc.returncode == catalog_references.REVIEW_EXIT
+                        and Path(exc.cmd[1]).name == "build_catalog.py"):
+                    # 源清单与旧表留给维护者比对，禁止作为正式目录或备份发布。
+                    review = private / "review_index"
+                    shutil.copytree(candidate, review)
+                    report["review_index"] = str(review)
+                    raise ValueError(f"候选引用失效，已保留待核对目录：{review}") from exc
+                raise
         if before:
             backup = private / "backup" / dest.name
             backup.parent.mkdir()
             shutil.copy2(dest, backup)
             report["backup_file"] = str(backup)
-        report["status"] = "committing"
+        report["after"] = {"zip": recovery.fingerprint(staged), "index": recovery.fingerprint(candidate)}
+        if (recovery.fingerprint(dest) != report["before"]["zip"]
+                or recovery.fingerprint(index) != report["before"]["index"]):
+            raise RuntimeError("构建期间 ZIP 或索引内容发生变化，已取消提交")
+        report.update(status="committing", step="prepared")
         _report(report_path, report)
         if (_signature(dest) != before or _signature(index / "index.json") != original
                 or dest.resolve() != dest or index.resolve() != index):
@@ -223,7 +246,17 @@ def _transaction(src, library, index, dest, replace, private, report):
         _commit(dest, staged, index, candidate, report_path, report)
         committed = True
     except BaseException as exc:
-        report.update(status="failed", error=str(exc), finished_at=_now())
+        # 如果逆操作也失败，必须保留两个暂存区和两把锁，交给显式恢复判断。
+        incomplete = False
+        if report.get("status") == "committing":
+            try:
+                incomplete = (recovery.fingerprint(dest) != report["before"]["zip"]
+                              or recovery.fingerprint(index) != report["before"]["index"]
+                              or any((area / "previous").exists() for _, area in areas))
+            except (OSError, ValueError):
+                incomplete = True
+        report.update(status="recovery_required" if incomplete else "failed",
+                      error=str(exc), finished_at=_now())
         try:
             _report(report_path, report)
         except OSError as err:
@@ -232,7 +265,7 @@ def _transaction(src, library, index, dest, replace, private, report):
     finally:
         for parent, area in areas:
             # 逆操作本身被系统拒绝时，绝不能把尚未恢复的旧文件连同暂存目录清掉。
-            if not committed and (area / "previous").exists():
+            if report.get("status") == "recovery_required" or (not committed and (area / "previous").exists()):
                 print("自动恢复未完成，保留原件：" + str(area), file=sys.stderr)
                 continue
             if area.resolve() == area and area.parent == parent and area.name.startswith(".ringtone-stage-"):
@@ -256,23 +289,27 @@ def import_package(args):
     dest = library / brand / (name + ".zip")
     if (dest.resolve() != dest or index.resolve() != index or index == index.parent
             or any(p.is_relative_to(index) for p in (library, dest, src, reports, Path(HERE).resolve()))
-            or index.is_relative_to(reports) or reports.is_relative_to(library)):
+            or index.is_relative_to(library) or index.is_relative_to(reports) or reports.is_relative_to(library)):
         raise ValueError("索引、原件、素材库与私有报告路径重叠或目标指向链接，无法安全提交")
     if index.exists() and not index.is_dir():
         raise ValueError("索引路径必须是目录")
     reports.mkdir(parents=True, exist_ok=True)
     private = Path(tempfile.mkdtemp(prefix="import_%s_" % timestamp(), dir=reports))
-    report = dict(started_at=_now(), source=str(src), target=str(dest), brand=brand, name=name)
+    report = dict(started_at=_now(), source=str(src), target=str(dest), brand=brand, name=name,
+                  recovery_version=1, transaction=private.name, owner_pid=os.getpid(), status="acquiring",
+                  index_dir=str(index), source_root=str(library))
     try:
         library.mkdir(parents=True, exist_ok=True)
         index.parent.mkdir(parents=True, exist_ok=True)
-        with _exclusive(library / ".ringtone-import.lock"), \
-                _exclusive(index.parent / ("." + index.name + ".import.lock")):
-            dest.parent.mkdir(exist_ok=True)
-            _transaction(src, library, index, dest, args.replace, private, report)
+        with recovery.active(private, create=True):
+            _report(private / "report.json", report)
+            zip_lock, index_lock = recovery.resources(library, index)
+            with _exclusive(zip_lock, report), _exclusive(index_lock, report):
+                dest.parent.mkdir(exist_ok=True)
+                _transaction(src, library, index, dest, args.replace, private, report)
     except BaseException as exc:
         print("导入失败，报告目录：" + str(private), file=sys.stderr)
-        if not (private / "report.json").exists():
+        if report["status"] == "acquiring" or not (private / "report.json").exists():
             try:
                 _report(private / "report.json", dict(report, status="failed", error=str(exc), finished_at=_now()))
             except OSError:
@@ -285,11 +322,33 @@ def import_package(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="按品牌和包名自动导入铃声 zip")
-    ap.add_argument("--zip", required=True, dest="zip_path", help="待导入 zip 路径")
-    ap.add_argument("--brand", required=True, help="品牌目录名")
+    operation = ap.add_mutually_exclusive_group(required=True)
+    operation.add_argument("--zip", dest="zip_path", help="待导入 zip 路径")
+    operation.add_argument("--inspect-import", metavar="ID", help="按报告目录名只读检查中断现场")
+    operation.add_argument("--recover-import", metavar="ID", help="核对双锁和摘要后恢复，须指定对应的 --source-root")
+    ap.add_argument("--brand", help="品牌目录名")
     ap.add_argument("--name", help="包名；省略时使用 zip 文件名")
     ap.add_argument("--replace", action="store_true", help="允许覆盖同名目标包")
     args = paths.add_arguments(ap).parse_args(argv)
+    if args.zip_path and not args.brand:
+        ap.error("导入 ZIP 时必须指定 --brand")
+    if not args.zip_path:
+        if args.brand or args.name or args.replace:
+            ap.error("检查或恢复时不能指定 --brand、--name 或 --replace")
+        if args.recover_import and not args.source_root:
+            ap.error("恢复时必须显式指定 --source-root")
+        try:
+            reports = Path(paths.DATA_DIR).resolve() / "import_reports"
+            private = recovery.private_dir(reports, args.inspect_import or args.recover_import)
+            if args.inspect_import:
+                result = recovery.inspect(private)[0]
+            else:
+                result = recovery.recover(private, args.source_root, args.index_dir, _report, _now)
+        except (KeyError, TypeError, OSError, ValueError, RuntimeError) as exc:
+            print("检查或恢复未完成：" + str(exc), file=sys.stderr)
+            return 1
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
     try:
         result = import_package(args)
     except Exception as exc:
