@@ -36,7 +36,9 @@ def _sha256(data):
 
 
 def _file_info(path):
-    if not path.is_file() or path.resolve() != path.absolute():
+    # Windows 临时目录可能通过 8.3 短路径（RUNNER~1）访问，resolve() 会展开为长路径，
+    # 因此用 is_symlink() 判断链接，不再比较 resolve() 与 absolute()。
+    if not path.is_file() or path.is_symlink():
         raise ValueError("缺失或链接文件：" + path.name)
     content = path.read_bytes()
     return len(content), _sha256(content)
