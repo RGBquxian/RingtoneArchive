@@ -129,7 +129,10 @@ class PrivateStateTests(unittest.TestCase):
             import re
             match = re.fullmatch(r"D:P(?:AI)?\(A;;FA;;;([^)]+)\)", text.value or "")
             self.assertIsNotNone(match, text.value)
-            self.assertEqual(match.group(1), catalog_access._user_sid(), text.value)
+            sid = catalog_access._user_sid()
+            # 内置管理员账户（RID 500）在部分 Windows 上以 SDDL 别名 LA 表示。
+            allowed = {sid, "LA"} if sid.endswith("-500") else {sid}
+            self.assertIn(match.group(1), allowed, text.value)
         finally:
             c.WinDLL("kernel32").LocalFree(text)
 
