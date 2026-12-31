@@ -125,7 +125,11 @@ class PrivateStateTests(unittest.TestCase):
             descriptor, 1, 4, c.byref(text), None))
         try:
             # 只有一个受保护的当前账户 ACE，不能退回继承目录权限或 OWNER RIGHTS 别名。
-            self.assertTrue(text.value == "D:P(A;;FA;;;" + catalog_access._user_sid() + ")")
+            # 部分 Windows 版本会为受保护 DACL 附带 AI（Auto-Inherited）标志，语义不变。
+            import re
+            match = re.fullmatch(r"D:P(?:AI)?\(A;;FA;;;([^)]+)\)", text.value or "")
+            self.assertIsNotNone(match, text.value)
+            self.assertEqual(match.group(1), catalog_access._user_sid(), text.value)
         finally:
             c.WinDLL("kernel32").LocalFree(text)
 
