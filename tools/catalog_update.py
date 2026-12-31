@@ -73,7 +73,12 @@ def _cache_ttl():
 
 
 def current_version():
-    """读 tools/exe_entry.py 的 VERSION（正则，不 import 触发副作用）。"""
+    """程序版本：打包 exe 从入口模块读取；源码运行再读取 tools/exe_entry.py。"""
+    for name in ("exe_entry", "__main__"):
+        module = sys.modules.get(name)
+        value = getattr(module, "VERSION", "") if module is not None else ""
+        if isinstance(value, str) and value.strip():
+            return value.strip()
     try:
         with open(ENTRY, encoding="utf-8") as fh:
             m = re.search(r'^VERSION\s*=\s*"([^"]+)"', fh.read(), re.M)
