@@ -339,9 +339,9 @@ python tools/catalog_service.py lan off      # 用完后关闭，撤销手机会
 │  ├─ build_covers.py         第 40 项：封面生成（Pillow → index/covers/*.webp + covers_map.json；--force / --check；统一原创墨色声波模板，无品牌 Logo / 官方图 / 仿品牌配色）
 │  ├─ build_charts.py         第 39 项：热门铃声榜数据生成（读 charts_seed.json + 所选索引，校验版本引用、统计覆盖度、算热度 → index/charts.json；--check 只校验）
 │  ├─ build_name_index.py     全库文件名索引生成（build_catalog.py 调用；输出可选资源 index/name_index.js，--check 只校验）
-│  ├─ verify_release.py       发布成品回验（manifest / .sha256 / ZIP 成员摘要 / onedir 一致性 / 发布说明；--dist 指定目录）
+│  ├─ verify_release.py       发布成品回验（本地：manifest / .sha256 / ZIP 白名单与重复·链接·大小写冲突 / SUMS 流式复算 / onedir 双向一致 / 发布说明，--dist、--require-onedir；线上回读：--online 配 --manifest/--release-json/--pages-html/--assets-dir，缺项记 missing）
 │  ├─ charts_seed.json        第 39 项：榜单策展种子（26 首的代表版本 / 别名 / 标签 / 编辑热度 / 依据链接；新增或改榜单只改这里）
-│  ├─ smoke_exe.py            第 37 项：打包产物冒烟脚本（python tools/smoke_exe.py [--exe PATH]；36 项检查：CLI/默认动作/服务/停止/qr/diag/autostart；隔离 LOCALAPPDATA 到临时目录，不改真实数据）
+│  ├─ smoke_exe.py            第 37 项：打包产物冒烟脚本（python tools/smoke_exe.py [--exe PATH] [--expect-version X]；完整 39 项、--local-only 36 项：CLI/版本一致/默认动作/服务/文件名索引结构·摘要·行数·已知命中/停止/qr/diag/autostart；隔离 LOCALAPPDATA，Run 项按原值原类型快照还原并复读）
 │  ├─ ci_check.py             仓库自检（CI 与本地共用：Python 编译 / JSON / 必需文件；python tools/ci_check.py）
 │  ├─ legacy/                 年份、拆包、核查清单和批次工具，按需读取本地补充表
 │  └─ year_quality_overrides.json  年份人工修正表（build_catalog.py 与 legacy/build_year_quality.py 共用，故留在 tools/）

@@ -83,6 +83,34 @@
   var LOCAL_SERVICE_ORIGIN = "";
   var LOCAL_ADMIN = location.protocol === "http:" &&
     ["localhost", "127.0.0.1", "::1", "[::1]"].indexOf((location.hostname || "").toLowerCase()) >= 0;
+  // 只读外观（手机 / 局域网 / 离线 file://）：隐藏仅本机有意义的浏览器本地工具入口。
+  // 这些入口有的只写浏览器 localStorage，有的需桌面操作；保留节点以免破坏已绑定的事件。
+  var READONLY_HIDDEN_NAV = { overlap: 1, intake: 1, backup: 1 };
+  var READONLY_HIDDEN_IDS = ["hero-intake", "intake-view", "backup-view", "overlap-view",
+    "favorites-export-json", "favorites-export-csv", "favorites-import", "save-filter"];
+  function isReadonlyView() { return !LOCAL_ADMIN; }
+  function applyReadonlyView() {
+    if (!isReadonlyView() || !document.body) return false;
+    document.body.classList.add("readonly-view");
+    Array.prototype.forEach.call(document.querySelectorAll(".archive-nav-item[data-nav-action]"), function (el) {
+      if (READONLY_HIDDEN_NAV[el.getAttribute("data-nav-action")]) el.hidden = true;
+    });
+    READONLY_HIDDEN_IDS.forEach(function (id) { var el = $(id); if (el) el.hidden = true; });
+    var mobile = document.querySelector(".mobile-bottom-nav");
+    if (mobile) {
+      // 移除移动底栏的本机工具项，并把剩余项按顺序重排索引，滑动指示器与网格继续等分。
+      var kept = 0;
+      Array.prototype.forEach.call(mobile.querySelectorAll(".mobile-nav-item[data-nav-action]"), function (el) {
+        if (READONLY_HIDDEN_NAV[el.getAttribute("data-nav-action")]) {
+          if (el.parentNode) el.parentNode.removeChild(el);
+          return;
+        }
+        el.setAttribute("data-nav-index", String(kept++));
+      });
+      mobile.style.setProperty("--nav-count", String(kept || 1));
+    }
+    return true;
+  }
   function servicePost(payload) {
     if (!LOCAL_ADMIN) return Promise.reject(new Error("请从本机服务页面管理"));
     // 凭据仅在本次操作的闭包中使用，不进 URL、缓存、导出数据或浏览器存储。
@@ -1364,6 +1392,7 @@
     return hit;
   }
   function qmGotoOverlap() {
+    if (isReadonlyView()) { notify("只读访问不提供重复 / 重叠分析", "info", 2200); return; }
     S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = "overlap";
     syncArchiveNavigation("overlap");
     render();
@@ -2925,6 +2954,7 @@
     renderIntake();
   }
   async function intakeAddFiles(fileList) {
+    if (isReadonlyView()) { notify("只读访问不提供本地入库工具", "info", 2200); return; }
     var files = Array.prototype.slice.call(fileList || []);
     if (!files.length) return;
     var zips = [], ignored = 0;
@@ -3673,20 +3703,30 @@
   }
 
   // 当前筛选列表可见卡片对应的唯一命中行：整包卡片含其子包，子包卡片仅含自身的行。
-  function fileHitRowsFor(list, res) {
+  function fileHitIndexes(list, res) {
+    // matchedRows 由单次遍历生成，行号天然唯一；父包与子包范围在这里一次判定。
     var pkgSet = Object.create(null), subSet = Object.create(null);
     list.forEach(function (it) {
       if (it.kind === "pkg") pkgSet[it.id] = true; else subSet[it.id] = true;
     });
-    var seen = Object.create(null), out = [];
-    res.matchedRows.forEach(function (i) {
-      var owner = NAME_INDEX_OWNER[i], parent = NAME_INDEX_PARENT[i];
-      if (!pkgSet[parent] && !subSet[owner]) return;
-      if (seen[i]) return;
-      seen[i] = true;
-      out.push(i);
-    });
+    var out = [];
+    var matched = res.matchedRows;
+    for (var n = 0; n < matched.length; n++) {
+      var i = matched[n];
+      if (pkgSet[NAME_INDEX_PARENT[i]] || subSet[NAME_INDEX_OWNER[i]]) out.push(i);
+    }
     return out;
+  }
+
+  // 兼容旧测试/调用名：返回当前筛选范围的唯一命中行号。
+  function fileHitRowsFor(list, res) { return fileHitIndexes(list, res); }
+
+  function fileHitFields(i, version) {
+    var owner = NAME_INDEX_OWNER[i], parent = NAME_INDEX_PARENT[i];
+    var p = PKG[parent] || {};
+    var row = NAME_INDEX_ROW[i];
+    return [parent, p.name || "", p.brand || "", String(NAME_INDEX.entries[i][1]),
+      owner !== parent ? owner : "", row >= 0 ? String(row) : "", version];
   }
 
   function fileSearchInfoHtml(list) {
@@ -3697,7 +3737,7 @@
     if (!NAME_INDEX) return '　·　<span class="fs-status loading">正在加载文件名索引…</span>';
     var res = nameSearchCompute();
     if (!res) return "";
-    var rows = fileHitRowsFor(list, res);
+    var rows = fileHitIndexes(list, res);
     var parents = Object.create(null);
     rows.forEach(function (i) { parents[NAME_INDEX_PARENT[i]] = true; });
     return '　·　<span class="fs-status">当前筛选下包内文件名命中 <b>' + fmtNum(rows.length) + "</b> 条 / <b>" + fmtNum(Object.keys(parents).length) +
@@ -3710,22 +3750,29 @@
     if (!res || !res.totalFiles) return [];
     var list = filtered();
     if (!list.length) return [];
-    var indexes = fileHitRowsFor(list, res);
+    var indexes = fileHitIndexes(list, res);
     if (!indexes.length) return [];
     var version = String(C.cache_version || "");
-    return indexes.map(function (i) {
-      var owner = NAME_INDEX_OWNER[i], parent = NAME_INDEX_PARENT[i];
-      var p = PKG[parent] || {};
-      var row = NAME_INDEX_ROW[i];
-      return [parent, p.name || "", p.brand || "", String(NAME_INDEX.entries[i][1]),
-        owner !== parent ? owner : "", row >= 0 ? String(row) : "", version];
-    });
+    return indexes.map(function (i) { return fileHitFields(i, version); });
   }
 
+  // 导出路径不再先生成 79k 行数组再 concat：按唯一命中行号直接拼 CSV 行，峰值为行字符串。
   function fileHitsCsv() {
-    var rows = fileHitRows();
-    if (!rows.length) return "";
-    return "\ufeff" + csvRows([["package", "package_name", "brand", "file_name", "subpackage", "package_row", "catalog_version"]].concat(rows));
+    if (!S.fileSearch) return "";
+    var res = nameSearchCompute();
+    if (!res || !res.totalFiles) return "";
+    var list = filtered();
+    if (!list.length) return "";
+    var indexes = fileHitIndexes(list, res);
+    if (!indexes.length) return "";
+    var version = String(C.cache_version || "");
+    var lines = [["package", "package_name", "brand", "file_name", "subpackage", "package_row", "catalog_version"].map(csvCell).join(",")];
+    for (var n = 0; n < indexes.length; n++) {
+      var fields = fileHitFields(indexes[n], version);
+      lines.push(csvCell(fields[0]) + "," + csvCell(fields[1]) + "," + csvCell(fields[2]) + "," +
+        csvCell(fields[3]) + "," + csvCell(fields[4]) + "," + csvCell(fields[5]) + "," + csvCell(fields[6]));
+    }
+    return "\ufeff" + lines.join("\r\n");
   }
 
   function exportFileHits() {
@@ -6539,6 +6586,10 @@
 
   function handleArchiveNavigation(action) {
     if (!action) return;
+    if (isReadonlyView() && READONLY_HIDDEN_NAV[action]) {
+      notify("只读访问不提供该本地工具", "info", 2200);
+      return;
+    }
     if (action === "all") { S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.page = 1; }
     if (action === "favorites") { S.analysis = ""; S.playlistOnly = false; S.favoriteOnly = true; S.page = 1; }
     if (action === "playlist") { S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = true; S.page = 1; }
@@ -6804,8 +6855,8 @@
     });
     document.addEventListener("click", function(e){if(!e.target.closest(".search-wrap"))closeSearchSuggestions();});
     $("file-view").addEventListener("click", function(){ S.favoriteOnly=false; S.playlistOnly=false; S.detailReturn=""; S.analysis = S.analysis === "files" ? "" : "files"; if (S.analysis === "files" && !S.filePkg) S.pendingFilePkg = firstVisiblePkg() || ""; render(); });
-    $("overlap-view").addEventListener("click", function(){ S.favoriteOnly=false; S.playlistOnly=false; S.analysis = S.analysis === "overlap" ? "" : "overlap"; render(); });
-    var backupViewBtn = $("backup-view"); if (backupViewBtn) backupViewBtn.addEventListener("click", function(){ S.favoriteOnly=false; S.playlistOnly=false; S.detailReturn=""; S.analysis = S.analysis === "backup" ? "" : "backup"; if (S.analysis !== "backup") BK_PENDING = null; syncArchiveNavigation(S.analysis || "all"); render(); });
+    $("overlap-view").addEventListener("click", function(){ if (isReadonlyView()) { notify("只读访问不提供重复 / 重叠分析", "info", 2200); return; } S.favoriteOnly=false; S.playlistOnly=false; S.analysis = S.analysis === "overlap" ? "" : "overlap"; render(); });
+    var backupViewBtn = $("backup-view"); if (backupViewBtn) backupViewBtn.addEventListener("click", function(){ if (isReadonlyView()) { notify("只读访问不提供备份与恢复", "info", 2200); return; } S.favoriteOnly=false; S.playlistOnly=false; S.detailReturn=""; S.analysis = S.analysis === "backup" ? "" : "backup"; if (S.analysis !== "backup") BK_PENDING = null; syncArchiveNavigation(S.analysis || "all"); render(); });
     $("favorites-view").addEventListener("click", function(){ S.analysis=""; S.playlistOnly=false; S.favoriteOnly=!S.favoriteOnly; render(); });
     $("favorites-export-json").addEventListener("click", exportFavoritesJson);
     $("favorites-export-csv").addEventListener("click", exportFavoritesCsv);
@@ -6813,6 +6864,7 @@
     $("favorites-import-file").addEventListener("change", function(e){ var file=e.target.files[0]; if(!file)return; var reader=new FileReader(); reader.onload=function(){ try{importFavoritesText(reader.result,file.name);}catch(err){alert('收藏导入失败：'+err.message);} e.target.value=''; }; reader.readAsText(file,'utf-8'); });
     $("playlist-view").addEventListener("click", function(){ S.analysis=""; S.favoriteOnly=false; S.playlistOnly=!S.playlistOnly; render(); });
     function openIntakeView() {
+      if (isReadonlyView()) { notify("只读访问不提供本地入库工具", "info", 2200); return; }
       S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = "intake";
       intakeLoadHistory(); syncArchiveNavigation("intake"); render();
       var ipn = $("intake-panel"); if (ipn && ipn.scrollIntoView) { try { ipn.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) {} }
@@ -7034,7 +7086,15 @@
     }
     // 拖到页面其他位置时不让浏览器直接打开 zip（避免误把文件当作页面导航）
     window.addEventListener("dragover", function (e) { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0) e.preventDefault(); });
-    window.addEventListener("drop", function (e) { if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length && !(e.target && e.target.closest && e.target.closest("#intake-panel"))) { e.preventDefault(); if (S.analysis !== "intake") { S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = "intake"; syncArchiveNavigation("intake"); render(); } intakeAddFiles(e.dataTransfer.files); } });
+    window.addEventListener("drop", function (e) {
+      if (!(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length)) return;
+      if (e.target && e.target.closest && e.target.closest("#intake-panel")) return;
+      e.preventDefault();
+      // 只读访问（局域网 / 手机 / 离线 file://）不提供本机入库向导，拖入文件也不得绕过导航守卫。
+      if (isReadonlyView()) { notify("只读访问不提供本地入库工具", "info", 2200); return; }
+      if (S.analysis !== "intake") { S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = "intake"; syncArchiveNavigation("intake"); render(); }
+      intakeAddFiles(e.dataTransfer.files);
+    });
 
     $("cards").addEventListener("change", function (e) {
       var sel = e.target.closest("select[data-qm-target]");
@@ -7300,6 +7360,7 @@
     try { if (new URLSearchParams((location.hash || "").replace(/^#/, "")).get("svc") === "1") openServicePanel(); } catch (e) {}
   });
   function boot() {
+    applyReadonlyView();
     readHash();
     qmLoad();
     initTheme();
@@ -7333,6 +7394,7 @@
       pageWindow, fileSearchPageHold,
       nameSearchLoad, nameSearchRetry, nameSearchResult: nameSearchCompute, nameIndexNormalize,
       nameSearchStatus() { return { loaded: !!NAME_INDEX, error: NAME_INDEX_ERROR, loadMs: NAME_INDEX_MS, hits: NAME_HITS }; },
+      isReadonlyView, handleArchiveNavigation, intakeAddFiles,
       backupParse, backupMerge, backupReplace, bindBackupPanel,
       intakeBuildManifest, intakeCommandsPs1, setService(data) { LOCAL_SERVICE_DATA = data; },
       setBackup(parsed) { BK_PENDING = {parsed}; }

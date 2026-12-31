@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """按源索引逐条核对生成目录。默认抽检前 20 个 ZIP，入库时额外检查候选包。"""
 import argparse
+import base64
 from collections import Counter
-from functools import lru_cache
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -63,12 +64,24 @@ def _same_keys(expected, actual, what):
         raise ValueError(what + "不一致：" + "，".join(parts))
 
 
-def _check_rows(directory, packages, subs, published):
-    # 生成器按包写入。小缓存也支持交错排列，避免把全部音频行常驻内存。
-    @lru_cache(maxsize=4)
+def _shard_rows(directory, pid, cache=None):
+    key = (directory, pid)
+    if cache is not None and key in cache:
+        return cache[key]
+    prefix = f'window.CATALOG_FILES=window.CATALOG_FILES||{{}};window.CATALOG_FILES["{pid}"]='
+    rows = _assignment(Path(directory) / "files" / (pid + ".js"), prefix, list)
+    if cache is not None:
+        cache[key] = rows
+    return rows
+
+
+def _check_rows(directory, packages, subs, published, cache=None):
+    # 生成器按包写入。调用方传入的缓存支持交错排列，避免把全部音频行常驻内存。
+    directory = Path(directory)
+    directory_key = str(directory)
+
     def shard(pid):
-        prefix = f'window.CATALOG_FILES=window.CATALOG_FILES||{{}};window.CATALOG_FILES["{pid}"]='
-        rows = _assignment(directory / "files" / (pid + ".js"), prefix, list)
+        rows = _shard_rows(directory_key, pid, cache)
         if len(rows) != packages[pid]["audio_count"]:
             raise ValueError(f"{pid}.js 音频数量不一致，实际 {len(rows)}")
         return rows
@@ -114,6 +127,73 @@ def _check_rows(directory, packages, subs, published):
     return positions
 
 
+def _check_name_index(directory, data, packages, cache=None):
+    """逐行核对可选文件名索引与最终分片（schema 2）。未声明时跳过（旧站点兼容）。"""
+    if "name_index" not in data:
+        return
+    declared = data.get("name_index")
+    if not isinstance(declared, dict):
+        raise ValueError("catalog_data.js 的 name_index 元数据格式无效")
+    path = directory / "name_index.js"
+    if not path.is_file() or path.is_symlink():
+        raise ValueError("目录声明了文件名索引但文件缺失：name_index.js")
+    raw = path.read_bytes()
+    payload = _assignment(path, "window.CATALOG_NAME_INDEX = ", dict)
+    schema = payload.get("schema")
+    if schema != 2 or declared.get("schema") != 2:
+        raise ValueError("文件名索引 schema 与目录声明不一致（应为 2）")
+    owners = payload.get("owners")
+    entries = payload.get("entries")
+    if not isinstance(owners, list) or not owners or not all(isinstance(x, str) and x for x in owners):
+        raise ValueError("文件名索引 owners 无效")
+    if len(set(owners)) != len(owners):
+        raise ValueError("文件名索引 owners 存在重复")
+    if not isinstance(entries, list):
+        raise ValueError("文件名索引 entries 无效")
+    directory = str(directory)
+    expected_pkgs = sorted(pid for pid, pkg in packages.items() if pkg["audio_count"])
+    rows_by_owner = []
+    sub_owners = set()
+    for pid in expected_pkgs:
+        rows = _shard_rows(directory, pid, cache)
+        for pos, row in enumerate(rows, 1):
+            if not isinstance(row, dict):
+                raise ValueError(f"{pid}.js 第 {pos} 条记录无效（文件名索引）")
+            name = row.get("n")
+            if not isinstance(name, str) or not name:
+                raise ValueError(f"{pid}.js 第 {pos} 条文件名为空（文件名索引）")
+            sp = row.get("sp")
+            owner = sp if sp not in (None, "") else pid
+            rows_by_owner.append((owner, name))
+            if owner != pid:
+                sub_owners.add(owner)
+    expected_owners = expected_pkgs + sorted(sub_owners)
+    if owners != expected_owners:
+        raise ValueError("文件名索引 owners 与最终分片归属不一致")
+    if declared.get("owners") != len(owners):
+        raise ValueError("文件名索引 owners 数量与目录元数据不一致")
+    if declared.get("rows") != len(entries):
+        raise ValueError("文件名索引行数与目录元数据不一致")
+    total = len(rows_by_owner)
+    if len(entries) != total or len(entries) != data["file_index"]["count"]:
+        raise ValueError("文件名索引行数与最终分片不一致：索引 %d，分片 %d" % (len(entries), total))
+    if declared.get("bytes") != len(raw):
+        raise ValueError("文件名索引字节数与实际文件不一致")
+    digest = base64.b64encode(hashlib.sha256(raw).digest()).decode("ascii")
+    if declared.get("integrity") != digest:
+        raise ValueError("文件名索引摘要与目录数据不一致")
+    for line, (entry, expected) in enumerate(zip(entries, rows_by_owner), 1):
+        if not isinstance(entry, list) or len(entry) != 2:
+            raise ValueError(f"文件名索引第 {line} 行结构无效")
+        owner_index, name = entry
+        if type(owner_index) is not int or not 0 <= owner_index < len(owners):
+            raise ValueError(f"文件名索引第 {line} 行归属下标无效")
+        if owners[owner_index] != expected[0]:
+            raise ValueError(f"文件名索引第 {line} 行归属与最终分片不一致：{owners[owner_index]} != {expected[0]}")
+        if name != expected[1]:
+            raise ValueError(f"文件名索引第 {line} 行文件名与最终分片不一致：{name!r} != {expected[1]!r}")
+
+
 def check_snapshot(directory, packages):
     directory = Path(directory)
     if not (directory / "catalog.html").is_file():
@@ -135,7 +215,8 @@ def check_snapshot(directory, packages):
                 or type(item["audio"]) is not int or item["audio"] < 0):
             raise ValueError(f"catalog_data.js 子包记录无效或重复：{sid!r}")
         subs[sid] = item
-    positions = _check_rows(directory, packages, subs, data)
+    cache = {}
+    positions = _check_rows(directory, packages, subs, data, cache)
     total = sum(positions.values())
     for key, value in (("packages", len(packages)), ("subpackages", len(subs)), ("audio", total)):
         if data["stats"][key] != value:
@@ -143,6 +224,7 @@ def check_snapshot(directory, packages):
     if data["file_index"] != {"dir": "files", "packages": len(positions), "count": total}:
         raise ValueError("catalog_data.js 的 file_index 与实际分片不一致")
     pwa_assets.verify(directory, data, expected)
+    _check_name_index(directory, data, packages, cache)
     return positions
 
 

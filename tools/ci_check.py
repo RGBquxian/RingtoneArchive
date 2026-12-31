@@ -27,6 +27,7 @@ REQUIRED = [
     "tools/build_index.py", "tools/catalog_access.py", "tools/catalog_audio.py", "tools/catalog_process.py", "tools/catalog_paths.py", "tools/legacy/_config.py",
     "tests/fixtures/mini_catalog.py", "tests/test_portability.py",
     "tools/validate_catalog.py", "tools/smoke_exe.py", "tools/catalog_update.py", "tools/catalog_ffmpeg.py",
+    "tools/build_name_index.py", "tools/verify_release.py",
     "tools/release_guard.py", "tools/release_build.py", "tools/installer.iss", "tools/inno/ChineseSimplified.isl",
     "tools/inno/legacy-files.json",
     ".github/workflows/ci.yml",
@@ -42,15 +43,18 @@ def check_templates_sync(errors):
     build_path = os.path.join(ROOT, "tools", "pwa_assets.py")
     css_path = os.path.join(ROOT, "templates", "catalog.css")
     if os.path.isfile(tpl_path) and os.path.isfile(build_path):
-        tpl = open(tpl_path, encoding="utf-8").read()
-        build = open(build_path, encoding="utf-8").read()
+        with open(tpl_path, encoding="utf-8") as fh:
+            tpl = fh.read()
+        with open(build_path, encoding="utf-8") as fh:
+            build = fh.read()
         for ph in TEMPLATE_PLACEHOLDERS:
             if ph not in tpl:
                 errors.append("模板缺少占位符 %s（templates/catalog_template.html）" % ph)
             if ('"%s"' % ph) not in build and ("'%s'" % ph) not in build:
                 errors.append("pwa_assets.py 未替换占位符 %s" % ph)
     if os.path.isfile(css_path):
-        css = open(css_path, encoding="utf-8").read()
+        with open(css_path, encoding="utf-8") as fh:
+            css = fh.read()
         if css.count("{") != css.count("}"):
             errors.append("templates/catalog.css 花括号不配对: { %d / } %d" % (css.count("{"), css.count("}")))
 

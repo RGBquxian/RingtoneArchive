@@ -186,7 +186,10 @@ STATIC_FILES = ("manifest.json", "service-worker.js", "icon.svg", "icon-192.png"
                 "icon-512.png", "icon-maskable-512.png")
 SITE_FILES = ("catalog.html", "catalog_data.js", "charts.json") + STATIC_FILES
 # 可选生成资源：存在时随站点发布并参与离线摘要，不强制旧目录具备。
-OPTIONAL_SITE_FILES = ("name_index.js",)
+# OPTIONAL_METADATA 是唯一声明源：文件名 -> catalog_data 中对应的元数据键；构建、打包、
+# 离线资源与目录校验都从它派生文件清单，避免多处各自写死。
+OPTIONAL_METADATA = {"name_index.js": "name_index"}
+OPTIONAL_SITE_FILES = tuple(OPTIONAL_METADATA)
 SITE_SUBDIRS = {"files": ".js", "covers": ".webp"}
 
 

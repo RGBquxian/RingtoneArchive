@@ -3,24 +3,33 @@
 
 用法：
   python tools/smoke_exe.py                              # 默认测 dist/RingtoneArchive/RingtoneArchive.exe
-  python tools/smoke_exe.py --exe "C:\\...\\RingtoneArchive.exe"  # 安装版（安装目录里的 exe）/ 任意 onedir 产物
+  python tools/smoke_exe.py --exe "C:\\...\\RingtoneArchive.exe" [--expect-version 1.2.1]
   python tools/smoke_exe.py --local-only                 # 只测本机，不切换 LAN、不写自启项，不查询更新
   python tools/smoke_exe.py --keep-temp -v               # 保留临时数据目录、打印每次调用的输出
 
-默认 36 项检查（全部通过打印 `SMOKE OK 36/36`、退出码 0；任一失败打印 FAIL 明细、退出码 1）：
-  A 参数面：exe 存在、--version、--help、未知参数 rc=2 且不误启动
+默认 39 项检查（--local-only 跳过 LAN 开关、HKCU Run 写入与还原复读共 3 项，为 36 项）：
+  A 参数面：exe 存在、--version（同时与目标版本/仓库/清单比对）、目标版本可确定且一致、--help、
+            未知参数 rc=2 且不误启动
   B 默认动作（RINGTONE_NO_BROWSER=1）：打印地址、起托盘+服务、状态文件/服务进程/托盘进程就绪
-  C 服务面：status、/__status、/__update 当前版本与 --version 一致、/index/catalog.html、/index/name_index.js 可选文件名索引、/__audio 未知包 404、restart（托盘 PID 不变、服务仍在线）、lan on/off
-  D 停止面：stop（两行输出）、状态/托盘文件清空、进程退出、端口关闭、停止后 status（默认端口空闲时 rc=1「未运行」；被外部程序占用时提示「非本脚本记录」）
-  E 其它入口：start/stop、tray/stop、--qr --text（SVG）/ 超长文本 rc=2、diag 落盘报告、autostart status/on/off
+  C 服务面：status、/__status、版本一致（CLI / /__update / 目标 / 清单）、/index/catalog.html、
+            /index/catalog_data.js 结构与页面版本、文件名索引（按站点是否声明分支：未声明旧库跳过；
+            已声明则校验结构、摘要、来源行数与已知命中，缺文件或失配失败）、/__audio 未知包 404、
+            restart（托盘 PID 不变、服务仍在线）、lan on/off
+  D 停止面：stop（两行输出）、状态/托盘文件清空、进程退出、端口关闭、停止后 status（默认端口空闲时
+            rc=1「未运行」；被外部程序占用时提示「非本脚本记录」）
+  E 其它入口：start/stop、tray/stop、--qr --text（SVG）/ 超长文本 rc=2、diag 落盘报告、
+            autostart status/on/off（读改写区分“缺失”与读取失败，写回保留原值类型并复读）
 隔离：把子进程的 LOCALAPPDATA 指到 %TEMP%\\ringtone_smoke_xxx，打包版数据目录随之落到该临时目录
 （不碰真实 %LOCALAPPDATA%\\RingtoneArchive，也不在工作区/exe 目录写任何文件）；并设
 RINGTONE_NO_BROWSER=1 / RINGTONE_NO_MSGBOX=1 / RINGTONE_NO_FOLDER_DIALOG=1，全程不打开浏览器或窗口。
 跑完删除临时目录（--keep-temp 保留）。autostart 检查会临时写 HKCU\\...\\Run\\RingtoneArchiveCatalog，
-结束（含中途失败）时一律还原成运行前的值。
+结束（含中途失败）时按运行前快照还原（原本缺值则删除，原本有值按原类型写回）并复读一致；初始读取
+失败视为错误，不执行任何注册表写入。完整模式与 --local-only 的摘要行会标明模式。
 纯标准库；仅支持 Windows。
 """
 import argparse
+import base64
+import hashlib
 import json
 import os
 import re
@@ -45,6 +54,11 @@ RUN_NAME = "RingtoneArchiveCatalog"
 STRIP_ENV = ("RINGTONE_APP_DEBUG", "RINGTONE_APP_GEOM", "RINGTONE_APP_WINDOW", "RINGTONE_BROWSER",
              "RINGTONE_FFMPEG", "RINGTONE_WEBVIEW2", "RINGTONE_WEBVIEW2_ARGS", "RINGTONE_WEBVIEW2_DATA",
              "RINGTONE_UNINSTALL_DELETE_DATA")
+CATALOG_PREFIX = "window.CATALOG = "
+NAME_INDEX_PREFIX = "window.CATALOG_NAME_INDEX = "
+# 官方全量目录的已知查询命中（行数）；仅当 file_index.count == 130107 时作为基线断言。
+KNOWN_FULL_LIBRARY_HITS = {"alarm": 3839, "alarm cloud": 224}
+FORMAT_VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 RESULTS = []
 VERBOSE = False
@@ -110,6 +124,226 @@ def read_json(path):
         return {}
 
 
+def parse_js_data(raw, prefix):
+    try:
+        text = raw.decode("utf-8").strip()
+    except (AttributeError, UnicodeDecodeError) as exc:
+        raise ValueError("响应不是 UTF-8 文本：" + prefix.strip()) from exc
+    if not (text.startswith(prefix) and text.endswith(";")):
+        raise ValueError("响应格式无效：" + prefix.strip())
+    try:
+        return json.loads(text[len(prefix):-1])
+    except ValueError as exc:
+        raise ValueError("内嵌 JSON 无效：" + prefix.strip()) from exc
+
+
+def validate_catalog_data(raw):
+    data = parse_js_data(raw, CATALOG_PREFIX)
+    if not isinstance(data, dict):
+        raise ValueError("目录数据不是对象")
+    version = data.get("cache_version")
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9a-f]{24}", version):
+        raise ValueError("cache_version 无效")
+    file_index = data.get("file_index")
+    count = file_index.get("count") if isinstance(file_index, dict) else None
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        raise ValueError("file_index.count 无效")
+    packages = data.get("packages")
+    if not isinstance(packages, list) or not packages:
+        raise ValueError("packages 为空")
+    return data, version
+
+
+def validate_name_index(catalog, raw, expected_hits=None):
+    """按目录元数据校验文件名索引；站点未声明时返回 None（旧库/小库兼容）。
+
+    已声明时校验结构、归属下标、摘要、字节数、来源行数（file_index.count）与已知命中。
+    raw 为 None 表示服务端未返回索引文件（已声明却缺失即失败）。
+    """
+    declared = catalog.get("name_index")
+    if declared is None:
+        if raw is not None:
+            raise ValueError("站点未声明文件名索引却返回了 name_index.js")
+        return None
+    if not isinstance(declared, dict):
+        raise ValueError("name_index 元数据无效")
+    if raw is None:
+        raise ValueError("站点已声明文件名索引但缺少 name_index.js")
+    data = parse_js_data(raw, NAME_INDEX_PREFIX)
+    if not isinstance(data, dict):
+        raise ValueError("文件名索引不是对象")
+    schema = data.get("schema")
+    owners = data.get("owners")
+    entries = data.get("entries")
+    if not isinstance(schema, int) or isinstance(schema, bool) or schema < 1:
+        raise ValueError("schema 无效")
+    if declared.get("schema") != schema:
+        raise ValueError("schema 与目录元数据不一致")
+    if not isinstance(owners, list) or not owners or not all(isinstance(x, str) and x for x in owners):
+        raise ValueError("owners 无效")
+    if len(set(owners)) != len(owners):
+        raise ValueError("owners 存在重复")
+    if not isinstance(entries, list):
+        raise ValueError("entries 无效")
+    count = len(entries)
+    if declared.get("owners") != len(owners):
+        raise ValueError("owners 数量与目录元数据不一致")
+    if declared.get("rows") != count:
+        raise ValueError("索引行数与目录声明不一致")
+    file_index = catalog.get("file_index") if isinstance(catalog.get("file_index"), dict) else {}
+    if file_index.get("count") != count:
+        raise ValueError("索引行数与来源行数 file_index.count 不一致")
+    if declared.get("bytes") != len(raw):
+        raise ValueError("索引字节数与目录声明不一致")
+    integrity = base64.b64encode(hashlib.sha256(raw).digest()).decode("ascii")
+    if declared.get("integrity") != integrity:
+        raise ValueError("索引摘要与目录元数据不一致")
+    lower = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, list) or len(entry) != 2:
+            raise ValueError("索引第 %d 行结构无效" % (index + 1))
+        owner, name = entry
+        if type(owner) is not int or not 0 <= owner < len(owners):
+            raise ValueError("索引第 %d 行归属下标无效" % (index + 1))
+        if not isinstance(name, str) or not name:
+            raise ValueError("索引第 %d 行文件名为空" % (index + 1))
+        lower.append(name.lower())
+    hits = {}
+    for term in ("alarm", "cloud", "ring", "alarm cloud"):
+        terms = term.split()
+        hits[term] = sum(1 for name in lower if all(part in name for part in terms))
+    for term, want in (expected_hits or {}).items():
+        terms = term.lower().split()
+        got = sum(1 for name in lower if all(part in name for part in terms))
+        hits[term] = got
+        if got != want:
+            raise ValueError("已知命中数不符：%s 期望 %d 实际 %d" % (term, want, got))
+    return {"schema": schema, "owners": len(owners), "rows": count, "bytes": len(raw), "hits": hits}
+
+
+def version_problems(version, current, expected, manifest=""):
+    problems = []
+    if not version:
+        problems.append("--version 未输出版本号")
+    if not expected:
+        problems.append("无法确定目标版本（可用 --expect-version 指定）")
+    elif version and version != expected:
+        problems.append("--version=%s 与目标版本 %s 不一致" % (version, expected))
+    if manifest and version and version != manifest:
+        problems.append("--version=%s 与发布清单 %s 不一致" % (version, manifest))
+    if not current:
+        problems.append("/__update 未返回当前版本")
+    elif version and current != version:
+        problems.append("/__update current=%s 与 --version=%s 不一致" % (current, version))
+    elif expected and current != expected:
+        problems.append("/__update current=%s 与目标版本 %s 不一致" % (current, expected))
+    return problems
+
+
+def read_repo_version():
+    path = os.path.join(HERE, "tools", "exe_entry.py")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return ""
+    match = re.search(r'^VERSION\s*=\s*["\'](\d+\.\d+\.\d+)["\']', text, re.M)
+    return match.group(1) if match else ""
+
+
+def read_manifest_version(exe):
+    dist = os.path.dirname(os.path.dirname(os.path.abspath(exe)))
+    path = os.path.join(dist, "release-manifest.json")
+    if not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return "invalid"
+    version = data.get("version") if isinstance(data, dict) else None
+    return version if isinstance(version, str) and FORMAT_VERSION.fullmatch(version) else "invalid"
+
+
+def resolve_expected_version(exe, explicit=""):
+    """确定独立的目标版本；避免 --version 与 /__update 同时写错却互相相等。"""
+    repo = read_repo_version()
+    manifest = read_manifest_version(exe)
+    problems = []
+    if manifest == "invalid":
+        problems.append("发布清单 release-manifest.json 无法读取或版本无效")
+        manifest = ""
+    if explicit and not FORMAT_VERSION.fullmatch(explicit):
+        problems.append("--expect-version 格式无效：" + explicit)
+    exe_abs = os.path.abspath(exe).lower()
+    here = os.path.abspath(HERE).lower()
+    in_repo = exe_abs.startswith(here + os.sep)
+    if explicit:
+        target = explicit
+        if in_repo and repo and explicit != repo:
+            problems.append("--expect-version=%s 与仓库 VERSION=%s 不一致" % (explicit, repo))
+        if manifest and explicit != manifest:
+            problems.append("--expect-version=%s 与发布清单=%s 不一致" % (explicit, manifest))
+    elif in_repo:
+        target = repo
+        if not repo:
+            problems.append("无法读取仓库 tools/exe_entry.py 的 VERSION")
+        if manifest and repo and manifest != repo:
+            problems.append("发布清单=%s 与仓库 VERSION=%s 不一致" % (manifest, repo))
+    else:
+        target = manifest or repo
+        if not target:
+            problems.append("无法确定目标版本（可用 --expect-version 指定）")
+    sources = {"repo": repo, "manifest": manifest, "explicit": explicit, "in_repo": in_repo}
+    return target, problems, sources
+
+
+def read_run_entry():
+    """读取 HKCU Run 自启值。返回 (state, value, regtype)。
+
+    state 为 "missing" 表示值不存在；读取失败（权限等）抛出 OSError，绝不当成缺项。
+    """
+    import winreg
+    try:
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_READ)
+    except FileNotFoundError:
+        return ("missing", None, None)
+    with key:
+        try:
+            value, kind = winreg.QueryValueEx(key, RUN_NAME)
+        except FileNotFoundError:
+            return ("missing", None, None)
+        return ("present", value, kind)
+
+
+def write_run_entry(entry):
+    """按快照恢复：missing 删除值，present 用原值与原注册表类型写回。"""
+    state, value, kind = entry
+    if state not in ("missing", "present"):
+        raise ValueError("注册表快照状态无效：" + repr(state))
+    import winreg
+    key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE)
+    with key:
+        if state == "missing":
+            try:
+                winreg.DeleteValue(key, RUN_NAME)
+            except FileNotFoundError:
+                pass
+        else:
+            winreg.SetValueEx(key, RUN_NAME, 0, kind or winreg.REG_SZ, value)
+
+
+def finish_smoke(elapsed, local_only=False):
+    failed = [name for name, ok, _ in RESULTS if not ok]
+    tag = "，local-only" if local_only else "，完整"
+    if failed:
+        print("SMOKE FAIL %d/%d 失败项：%s（%.1fs%s）" % (
+            len(RESULTS) - len(failed), len(RESULTS), "；".join(failed), elapsed, tag))
+        return 1
+    print("SMOKE OK %d/%d（%.1fs%s）" % (len(RESULTS), len(RESULTS), elapsed, tag))
+    return 0
+
+
 def port_open(port, host="127.0.0.1"):
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -140,31 +374,6 @@ def pid_alive(pid):
         return False
 
 
-def reg_get_run_value():
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_READ) as key:
-            try:
-                value, _ = winreg.QueryValueEx(key, RUN_NAME)
-                return value
-            except FileNotFoundError:
-                return None
-    except OSError:
-        return None
-
-
-def reg_set_run_value(value):
-    import winreg
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
-        if value is None:
-            try:
-                winreg.DeleteValue(key, RUN_NAME)
-            except FileNotFoundError:
-                pass
-        else:
-            winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, value)
-
-
 def build_env(tmp, *, local_only=False):
     env = dict(os.environ)
     env["LOCALAPPDATA"] = tmp
@@ -192,10 +401,11 @@ def wait_until(pred, timeout=8.0, interval=0.15):
 def main(argv=None):
     global VERBOSE
     RESULTS.clear()
-    ap = argparse.ArgumentParser(description="打包产物冒烟（默认 36 项检查，隔离数据目录，不打开浏览器或窗口）")
+    ap = argparse.ArgumentParser(description="打包产物冒烟（默认 39 项；--local-only 为 36 项；隔离数据目录，不打开浏览器或窗口）")
     ap.add_argument("--local-only", action="store_true",
                     help="只测本机，跳过 LAN 切换与自启写入，禁用在线更新，临时文件放在项目 .workbuddy/ 内")
     ap.add_argument("--exe", default=DEFAULT_EXE, help="要测的 RingtoneArchive.exe（默认 %s）" % DEFAULT_EXE)
+    ap.add_argument("--expect-version", default="", help="期望版本号（默认取仓库 tools/exe_entry.py 的 VERSION，并与同级发布清单比对）")
     ap.add_argument("--timeout", type=float, default=90.0, help="单次调用超时秒数（默认 90）")
     ap.add_argument("--keep-temp", action="store_true", help="保留临时数据目录（排查用）")
     ap.add_argument("-v", "--verbose", action="store_true", help="打印每次调用的输出与耗时")
@@ -206,8 +416,17 @@ def main(argv=None):
     VERBOSE = args.verbose
     timeout = args.timeout
     exe = os.path.abspath(args.exe)
+    t_start = time.time()
 
     check("exe 存在：%s" % exe, os.path.isfile(exe))
+
+    orig_run = ("missing", None, None)
+    if not args.local_only:
+        try:
+            orig_run = read_run_entry()
+        except OSError as exc:
+            check("读取 HKCU Run 初始值（失败时不执行任何注册表写入）", False, str(exc))
+            return finish_smoke(time.time() - t_start, args.local_only)
 
     if args.local_only:
         os.makedirs(paths.DATA_DIR, exist_ok=True)
@@ -225,8 +444,6 @@ def main(argv=None):
     data_dir = os.path.join(tmp, "RingtoneArchive")
     state_path = os.path.join(data_dir, "catalog_service.json")
     tray_path = os.path.join(data_dir, "catalog_tray.json")
-    orig_run = None if args.local_only else reg_get_run_value()
-    t_start = time.time()
 
     def state():
         return read_json(state_path)
@@ -240,10 +457,17 @@ def main(argv=None):
 
     try:
         # ---------- A 参数面 ----------
+        expected_version, version_issues, version_sources = resolve_expected_version(exe, args.expect_version)
+        check("目标版本可确定且与仓库/发布清单一致", not version_issues,
+              "；".join(version_issues) or ("target=%s（仓库=%s，清单=%s）" % (
+                  expected_version, version_sources["repo"] or "无", version_sources["manifest"] or "无")))
+
         rc, out, err = run_exe(exe, ["--version"], env, timeout)
         m = re.search(r"RingtoneArchive\s+(\d+\.\d+\.\d+)", out)
         version = m.group(1) if m else ""
-        check("--version 输出版本号", rc == 0 and bool(m), "rc=%s out=%r" % (rc, out[:80]))
+        check("--version 输出版本号且与目标版本一致",
+              rc == 0 and bool(m) and version == expected_version,
+              "rc=%s version=%r expected=%r out=%r" % (rc, version, expected_version, out[:60]))
 
         rc, out, err = run_exe(exe, ["--help"], env, timeout)
         check("--help 输出用法", rc == 0 and len(out) > 500, "rc=%s len=%d" % (rc, len(out)))
@@ -280,17 +504,60 @@ def main(argv=None):
             update = json.loads(body.decode("utf-8"))
         except Exception:
             update = {}
-        check("/__update 当前版本与 --version 一致",
-              code == 200 and bool(version) and update.get("current") == version,
-              "code=%s current=%r expected=%r" % (code, update.get("current"), version))
+        problems = version_problems(version, update.get("current"), expected_version,
+                                    version_sources.get("manifest", ""))
+        check("版本一致：CLI / 接口 / 目标 / 发布清单", code == 200 and not problems,
+              "；".join(problems) or ("version=%s current=%s" % (version, update.get("current"))))
 
-        code, body = http_get(base + "/index/catalog.html")
-        check("/index/catalog.html 200 且体积正常", code == 200 and len(body) > 100000, "code=%s len=%d" % (code, len(body)))
+        code, html_body = http_get(base + "/index/catalog.html")
+        check("/index/catalog.html 200 且引用目录数据脚本",
+              code == 200 and b"catalog_data.js" in html_body, "code=%s len=%d" % (code, len(html_body)))
 
-        code, body = http_get(base + "/index/name_index.js")
-        check("/index/name_index.js 200 且含可选文件名索引",
-              code == 200 and len(body) > 100000 and b"window.CATALOG_NAME_INDEX" in body,
-              "code=%s len=%d" % (code, len(body)))
+        code, catalog_body = http_get(base + "/index/catalog_data.js")
+        catalog_data = None
+        cache_version = ""
+        catalog_problem = ""
+        if code != 200:
+            catalog_problem = "请求 /index/catalog_data.js 返回 HTTP %s" % code
+        else:
+            try:
+                catalog_data, cache_version = validate_catalog_data(catalog_body)
+                marker = ("catalog_data.js?v=%s" % cache_version).encode("utf-8")
+                if marker not in html_body:
+                    catalog_problem = "页面脚本版本与 cache_version 不一致"
+            except ValueError as exc:
+                catalog_problem = str(exc)
+        check("/index/catalog_data.js 结构有效且与页面版本一致", not catalog_problem,
+              catalog_problem or ("version=%s packages=%d" % (cache_version, len(catalog_data["packages"]))))
+
+        index_problem = ""
+        index_detail = "站点未声明文件名索引（旧库/小库，跳过）"
+        if catalog_data is None:
+            index_problem = "目录数据不可用，无法判定文件名索引"
+        else:
+            declared = catalog_data.get("name_index")
+            if declared is None:
+                code, raw = http_get(base + "/index/name_index.js")
+                try:
+                    validate_name_index(catalog_data, raw if code == 200 else None)
+                except ValueError as exc:
+                    index_problem = str(exc)
+                index_detail = "站点未声明文件名索引（旧库/小库，跳过）"
+            else:
+                code, raw = http_get(base + "/index/name_index.js")
+                if code != 200:
+                    index_problem = "已声明文件名索引但请求返回 HTTP %s" % code
+                else:
+                    count = (catalog_data.get("file_index") or {}).get("count")
+                    expected_hits = KNOWN_FULL_LIBRARY_HITS if count == 130107 else None
+                    try:
+                        result = validate_name_index(catalog_data, raw, expected_hits)
+                        index_detail = "schema=%s owners=%d rows=%d bytes=%d hits=%s" % (
+                            result["schema"], result["owners"], result["rows"], result["bytes"], result["hits"])
+                    except ValueError as exc:
+                        index_problem = str(exc)
+        check("文件名索引校验（未声明旧库跳过；已声明校验结构/摘要/行数/已知命中）",
+              not index_problem, index_problem or index_detail)
 
         code, body = http_get(base + "/__audio?p=__no_such_pkg__&d=(root)&n=x.mp3")
         check("/__audio 未知包返回 404", code == 404, "code=%s" % code)
@@ -363,13 +630,18 @@ def main(argv=None):
         rc, out, err = run_exe(exe, ["autostart", "status"], env, timeout)
         check("autostart status rc=0 且输出开机自启状态", rc == 0 and "开机自启：" in out, "rc=%s" % rc)
         if not args.local_only:
-            rc1, out1, err1 = run_exe(exe, ["autostart", "on"], env, timeout)
-            expect_cmd = '"%s" --tray' % exe
-            on_ok = rc1 == 0 and reg_get_run_value() == expect_cmd
-            rc2, out2, err2 = run_exe(exe, ["autostart", "off"], env, timeout)
-            off_ok = rc2 == 0 and reg_get_run_value() is None
-            check("autostart on/off 写读删 Run 项", on_ok and off_ok,
-                  "on rc=%s val=%r; off rc=%s val=%r" % (rc1, reg_get_run_value() if not on_ok else expect_cmd, rc2, reg_get_run_value()))
+            try:
+                rc1, out1, err1 = run_exe(exe, ["autostart", "on"], env, timeout)
+                expect_cmd = '"%s" --tray' % exe
+                after_on = read_run_entry()
+                on_ok = rc1 == 0 and after_on[0] == "present" and after_on[1] == expect_cmd
+                rc2, out2, err2 = run_exe(exe, ["autostart", "off"], env, timeout)
+                after_off = read_run_entry()
+                off_ok = rc2 == 0 and after_off[0] == "missing"
+                check("autostart on/off 写读删 Run 项", on_ok and off_ok,
+                      "on rc=%s entry=%r; off rc=%s entry=%r" % (rc1, after_on, rc2, after_off))
+            except OSError as exc:
+                check("autostart on/off 写读删 Run 项", False, "读取注册表失败：" + str(exc))
     finally:
         # 只通过验证实例身份的命令清理。失败保留现场，禁止凭临时文件里的 PID 强停。
         try:
@@ -380,23 +652,25 @@ def main(argv=None):
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             check("退出并清理测试进程", False, str(exc))
             args.keep_temp = True
-        try:
-            if not args.local_only and reg_get_run_value() != orig_run:
-                reg_set_run_value(orig_run)
-        except Exception as exc:
-            check("恢复开机自启注册表", False, str(exc))
+        if not args.local_only:
+            restore_error = ""
+            try:
+                current = read_run_entry()
+                if current != orig_run:
+                    write_run_entry(orig_run)
+                    current = read_run_entry()
+                if current != orig_run:
+                    restore_error = "复读结果与运行前快照不一致：%r != %r" % (current, orig_run)
+            except OSError as exc:
+                restore_error = "恢复失败：" + str(exc)
+            check("退出时 HKCU Run 按原值与原类型还原并复读一致", not restore_error,
+                  restore_error or ("snapshot=%r" % (orig_run,)))
         if args.keep_temp:
             print("临时数据目录保留：%s" % tmp)
         else:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    failed = [name for name, ok, _ in RESULTS if not ok]
-    elapsed = time.time() - t_start
-    if failed:
-        print("SMOKE FAIL %d/%d 失败项：%s（%.1fs）" % (len(RESULTS) - len(failed), len(RESULTS), "；".join(failed), elapsed))
-        return 1
-    print("SMOKE OK %d/%d（%.1fs）" % (len(RESULTS), len(RESULTS), elapsed))
-    return 0
+    return finish_smoke(time.time() - t_start, args.local_only)
 
 
 if __name__ == "__main__":

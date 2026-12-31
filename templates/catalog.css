@@ -1546,3 +1546,17 @@ body.dark-theme .ch-rank.r1{color:#fbbf24}body.dark-theme .ch-rank.r2{color:#cbd
 @media (max-width:560px){.search-mode-toggle{padding:6px 8px;font-size:11px}}
 .file-table tr.file-row-hit td{background:var(--accent-soft)}
 .file-table tr.file-row-hit td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+
+/* 手机 / 局域网 / 离线只读外观：隐藏仅本机有意义的浏览器本地工具入口 */
+body.readonly-view #hero-intake,
+body.readonly-view #intake-view,
+body.readonly-view #backup-view,
+body.readonly-view #overlap-view,
+body.readonly-view #favorites-export-json,
+body.readonly-view #favorites-export-csv,
+body.readonly-view #favorites-import,
+body.readonly-view #save-filter,
+body.readonly-view .archive-nav-item[data-nav-action="overlap"],
+body.readonly-view .archive-nav-item[data-nav-action="intake"],
+body.readonly-view .archive-nav-item[data-nav-action="backup"],
+body.readonly-view [data-qm-goto-overlap]{display:none!important}

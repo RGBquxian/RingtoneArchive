@@ -274,6 +274,48 @@ module.exports = {
     assert.equal(Array.from(t.fileHitRows()).length, 0);
   },
 
+  async 'readonly: LAN and offline views block local-only tools while localhost stays admin'() {
+    const lan = load('', {location: {protocol: 'http:', hostname: '192.168.1.50', port: '8765'}});
+    assert.equal(lan.isReadonlyView(), true);
+    for (const action of ['intake', 'backup', 'overlap']) {
+      lan.notices.length = 0;
+      lan.handleArchiveNavigation(action);
+      assert.equal(lan.S.analysis, '');
+      assert.match(lan.notices.at(-1).message, /只读访问/);
+    }
+    // 拖拽入库最终都走 intakeAddFiles：只读视图下同样被拦截（防止拖到页面空白处绕过导航守卫）。
+    lan.notices.length = 0;
+    await lan.intakeAddFiles([]);
+    assert.equal(lan.S.analysis, '');
+    assert.match(lan.notices.at(-1).message, /只读访问/);
+    const offline = load('');
+    assert.equal(offline.isReadonlyView(), true);
+    const local = load('', {location: {protocol: 'http:', hostname: '127.0.0.1', port: '8765'}});
+    assert.equal(local.isReadonlyView(), false);
+  },
+
+  async 'search: direct CSV builder matches row-based escaping and export output'() {
+    const index = {schema: 2, owners: ['a', 'b', 'p0026', 'p0026-s01'], entries: [
+      [0, 'Alarm, "quoted".mp3'], [1, '=SUM(A1) alarm.wav'], [2, 'alarm_plain.ogg'], [3, 'sub_alarm.mp3']
+    ]};
+    const t = load('#q=alarm&fs=1&sort=id', {onScript(script, win) { win.CATALOG_NAME_INDEX = index; script.onload(); }});
+    await t.nameSearchLoad();
+    const rows = Array.from(t.fileHitRows(), row => Array.from(row));
+    const header = ['package', 'package_name', 'brand', 'file_name', 'subpackage', 'package_row', 'catalog_version'];
+    const expected = '\ufeff' + [header].concat(rows).map(row => row.map(t.csvCell).join(',')).join('\r\n');
+    assert.equal(t.fileHitsCsv(), expected);
+    t.exportFileHits();
+    assert.equal(t.downloads.length, 1);
+    // Node 的 Blob.text() 按 UTF-8 解码会去掉开头 BOM；用字节数确认 BOM 已写入下载内容。
+    assert.equal(t.downloads[0].size, Buffer.byteLength(expected, 'utf8'));
+    assert.equal(await t.downloads[0].text(), expected.slice(1));
+    // 逐行结构与 fileHitRows 完全一致；父包与子包对同一行只计一次。
+    assert.equal(rows.length, 4);
+    assert.deepEqual(rows.map(r => [r[0], r[4], r[5]]), [
+      ['a', '', '0'], ['b', '', '0'], ['p0026', '', '0'], ['p0026', 'p0026-s01', '1']
+    ]);
+  },
+
   async 'search: filename CSV and counts follow brand, view and year on all pages'() {
     const index = {schema: 2, owners: ['a', 'b', 'c'], entries: [
       [0, 'alarm_cloud.mp3'], [1, 'Cloud_Alarm.ogg'], [1, 'alarm_only.wav'], [2, 'alarm_cloud.wav']

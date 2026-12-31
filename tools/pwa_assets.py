@@ -15,8 +15,8 @@ else:
 
 WORKER = "service-worker.js"
 RECEIPT = "pwa_managed.json"
-# 目录生成器产出的可选静态资源：存在时纳入受管缓存与 Worker 摘要。
-EXTRA_MANAGED = ("name_index.js",)
+# 目录生成器产出的可选静态资源：与站点白名单同源（catalog_paths.OPTIONAL_METADATA）。
+EXTRA_MANAGED = paths.OPTIONAL_SITE_FILES
 # 首次迁移仅识别随附 v11 脚本，旧目录中的定制 Worker 不自动接管。
 LEGACY_WORKER = "86f909233d2e912aa6b1bb295e739d8a8dbb030593bf3e9b034fd463e63b4099"
 
@@ -174,9 +174,14 @@ def verify(folder, data, expected):
         raise ValueError("PWA 收据无效")
     if WORKER not in managed:
         return
-    declared = data.get("name_index") if isinstance(data.get("name_index"), dict) else None
-    if declared and "name_index.js" not in managed:
-        raise ValueError("PWA 收据未登记文件名索引，请重新构建")
+    declared_optional = {}
+    for name in paths.OPTIONAL_SITE_FILES:
+        meta_key = paths.OPTIONAL_METADATA[name]
+        if meta_key in data:
+            meta = data.get(meta_key)
+            if not isinstance(meta, dict):
+                raise ValueError("目录中 %s 元数据格式错误，请重新构建" % meta_key)
+            declared_optional[name] = meta
     script = (folder / WORKER).read_text(encoding="utf-8")
     if (f'const VERSION = "{version}";' not in script or
             managed[WORKER] != [_digest(folder / WORKER)]):
@@ -186,16 +191,32 @@ def verify(folder, data, expected):
     for name in ("catalog.html", "catalog_data.js", *paths.STATIC_FILES):
         if name != WORKER and (name not in digests or digests[name] != _digest(folder / name)):
             raise ValueError("离线资源与目录不一致，请重新构建：" + name)
-    for name in EXTRA_MANAGED:
+    for name in paths.OPTIONAL_SITE_FILES:
         target = folder / name
-        if declared and name == "name_index.js":
-            if not target.is_file():
-                raise ValueError("目录声明了文件名索引但文件缺失：" + name)
-            if _digest(target) != declared.get("integrity"):
-                raise ValueError("文件名索引摘要与目录数据不一致：" + name)
-            if declared.get("rows") != (data.get("file_index") or {}).get("count"):
-                raise ValueError("文件名索引行数与文件清单不一致：" + name)
-        if target.exists() and (name not in digests or digests[name] != _digest(target)):
+        meta_key = paths.OPTIONAL_METADATA[name]
+        declared = declared_optional.get(name)
+        in_receipt = name in managed
+        in_worker = name in digests
+        exists = target.is_file() and not target.is_symlink()
+        if declared is None:
+            # 旧站点未声明：允许缺省（页面禁用入口）；但不得残留文件、收据或 Worker 登记。
+            if exists or in_receipt or in_worker:
+                raise ValueError("目录未声明 %s，但文件、收据或离线脚本仍登记：%s" % (meta_key, name))
+            continue
+        if not exists:
+            raise ValueError("目录声明了文件名索引但文件缺失：" + name)
+        digest = _digest(target)
+        if digest != declared.get("integrity"):
+            raise ValueError("文件名索引摘要与目录数据不一致：" + name)
+        if declared.get("rows") != (data.get("file_index") or {}).get("count"):
+            raise ValueError("文件名索引行数与文件清单不一致：" + name)
+        if declared.get("bytes") != target.stat().st_size:
+            raise ValueError("文件名索引字节数与实际文件不一致：" + name)
+        if not in_receipt:
+            raise ValueError("PWA 收据未登记文件名索引，请重新构建：" + name)
+        if not in_worker:
+            raise ValueError("离线脚本未登记文件名索引，请重新构建：" + name)
+        if digests.get(name) != digest:
             raise ValueError("离线资源与目录不一致，请重新构建：" + name)
     for pid, digest in parts.items():
         if digests.get("files/" + pid + ".js") != digest:

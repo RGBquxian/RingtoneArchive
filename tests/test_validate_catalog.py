@@ -1,4 +1,7 @@
 """用项目内的合成目录验证抽检范围、数据一致性和失败诊断。"""
+import base64
+import copy
+import hashlib
 import io
 import json
 import tempfile
@@ -153,3 +156,81 @@ class SnapshotTests(unittest.TestCase):
         data["packages"].append(data["packages"][0])
         self.index.write_text(json.dumps(data), encoding="utf-8")
         self.validate("--metadata-only", error="重复 package id")
+
+    def test_name_index_is_validated_line_by_line_against_shards(self):
+        data = validator._assignment(self.site / "catalog_data.js", "window.CATALOG = ", dict)
+        idx = json.loads(self.index.read_text(encoding="utf-8"))
+        packages = validator._packages(idx["packages"], "index.json", "audio_count")
+        validator._check_name_index(self.site, data, packages)
+        self.validate("--metadata-only")
+        index_path = self.site / "name_index.js"
+        original = index_path.read_bytes()
+        payload = validator._assignment(index_path, "window.CATALOG_NAME_INDEX = ", dict)
+
+        def meta_for(raw, schema=2, owners=None, rows=None, byte_count=None, integrity=None):
+            return {
+                "schema": schema,
+                "owners": len(payload["owners"]) if owners is None else owners,
+                "rows": len(payload["entries"]) if rows is None else rows,
+                "bytes": len(raw) if byte_count is None else byte_count,
+                "integrity": base64.b64encode(hashlib.sha256(raw).digest()).decode("ascii")
+                if integrity is None else integrity,
+            }
+
+        # 1) 文件内容改动但元数据未同步 → 摘要不符；经 CLI 报「文件名索引」
+        index_path.write_bytes(original.replace(b"demo.wav", b"dem0.wav", 1))
+        self.validate("--metadata-only", error="文件名索引")
+        index_path.write_bytes(original)
+
+        # 2) 同步元数据后，行文件名与最终分片不一致
+        changed = copy.deepcopy(payload)
+        changed["entries"][0][1] = "other.wav"
+        raw = ("window.CATALOG_NAME_INDEX = " + json.dumps(changed, ensure_ascii=False, separators=(",", ":")) + ";\n").encode("utf-8")
+        index_path.write_bytes(raw)
+        data2 = copy.deepcopy(data)
+        data2["name_index"] = meta_for(raw)
+        with self.assertRaisesRegex(ValueError, "第 1 行文件名与最终分片不一致"):
+            validator._check_name_index(self.site, data2, packages)
+
+        # 3) 归属下标指向另一个包
+        changed = copy.deepcopy(payload)
+        changed["entries"][0][0] = 1
+        raw = ("window.CATALOG_NAME_INDEX = " + json.dumps(changed, ensure_ascii=False, separators=(",", ":")) + ";\n").encode("utf-8")
+        index_path.write_bytes(raw)
+        data2["name_index"] = meta_for(raw)
+        with self.assertRaisesRegex(ValueError, "第 1 行归属与最终分片不一致"):
+            validator._check_name_index(self.site, data2, packages)
+
+        # 4) 行数、owners、字节数、摘要、schema 与目录元数据不一致
+        index_path.write_bytes(original)
+        base_meta = meta_for(original)
+        for key, value, message in (
+            ("rows", base_meta["rows"] + 1, "行数"),
+            ("owners", base_meta["owners"] + 1, "owners"),
+            ("bytes", base_meta["bytes"] + 1, "字节数"),
+            ("integrity", "AAAA", "摘要"),
+            ("schema", 1, "schema"),
+        ):
+            broken = copy.deepcopy(data)
+            broken["name_index"] = dict(base_meta)
+            broken["name_index"][key] = value
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, message):
+                    validator._check_name_index(self.site, broken, packages)
+
+        # 5) owners 顺序或重复与最终分片不一致
+        bad_owners = copy.deepcopy(payload)
+        bad_owners["owners"] = list(reversed(bad_owners["owners"]))
+        raw_owners = ("window.CATALOG_NAME_INDEX = " + json.dumps(bad_owners, ensure_ascii=False, separators=(",", ":")) + ";\n").encode("utf-8")
+        index_path.write_bytes(raw_owners)
+        broken = copy.deepcopy(data)
+        broken["name_index"] = meta_for(raw_owners)
+        with self.assertRaisesRegex(ValueError, "owners"):
+            validator._check_name_index(self.site, broken, packages)
+
+        # 6) 声明了索引但文件缺失；未声明时跳过（旧站点由 pwa_assets 校验残留）
+        index_path.unlink()
+        self.validate("--metadata-only", error="文件名索引")
+        legacy = copy.deepcopy(data)
+        legacy.pop("name_index")
+        self.assertIsNone(validator._check_name_index(self.site, legacy, packages))

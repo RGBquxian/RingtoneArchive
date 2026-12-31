@@ -12,7 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 from pathlib import Path
 
-from tools import build_catalog, build_name_index, pwa_assets
+from tools import build_catalog, build_name_index, catalog_paths as paths, pwa_assets
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "index"
@@ -281,3 +281,72 @@ class CatalogBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "p0065-s01"):
             self.build()
         self.assertFalse(list((self.out / "files").glob("*.js")))
+
+    def test_optional_whitelist_is_shared_between_site_and_pwa(self):
+        self.assertEqual(pwa_assets.EXTRA_MANAGED, paths.OPTIONAL_SITE_FILES)
+        self.assertEqual(tuple(paths.OPTIONAL_METADATA), paths.OPTIONAL_SITE_FILES)
+        self.assertEqual(paths.OPTIONAL_METADATA["name_index.js"], "name_index")
+
+    def test_pwa_rejects_stale_optional_entries_when_metadata_absent(self):
+        self.build()
+        data = catalog(self.out)
+        parts = {"p0026.js", "p0065.js"}
+        original = (self.out / "name_index.js").read_bytes()
+        undeclared = {key: value for key, value in data.items() if key != "name_index"}
+        # 目录未声明但文件仍在、收据与 Worker 仍登记 → 不能跳过
+        with self.assertRaisesRegex(ValueError, "未声明"):
+            pwa_assets.verify(self.out, undeclared, parts)
+        # 文件丢失也不能被略过
+        (self.out / "name_index.js").unlink()
+        with self.assertRaisesRegex(ValueError, "未声明"):
+            pwa_assets.verify(self.out, undeclared, parts)
+        (self.out / "name_index.js").write_bytes(original)
+
+    def test_pwa_rejects_malformed_optional_metadata(self):
+        self.build()
+        data = catalog(self.out)
+        parts = {"p0026.js", "p0065.js"}
+        for bad in ("bad", [], None):
+            with self.subTest(bad=bad):
+                broken = dict(data, name_index=bad)
+                with self.assertRaisesRegex(ValueError, "元数据格式错误"):
+                    pwa_assets.verify(self.out, broken, parts)
+
+    def test_pwa_rejects_declared_index_missing_from_worker_or_receipt(self):
+        self.build()
+        data = catalog(self.out)
+        parts = {"p0026.js", "p0065.js"}
+        templates = ROOT / "templates"
+        receipt_path = self.out / pwa_assets.RECEIPT
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        worker_path = self.out / pwa_assets.WORKER
+        script = worker_path.read_text(encoding="utf-8")
+        # 去掉 Worker 中的 name_index 摘要，并同步收据里的 Worker 摘要，使检查聚焦于未登记项
+        marker = "const DIGESTS = "
+        start = script.index(marker) + len(marker)
+        end = script.index(";", start)
+        digests = json.loads(script[start:end])
+        self.assertIn("name_index.js", digests)
+        digests.pop("name_index.js")
+        new_script = script[:start] + json.dumps(digests, separators=(",", ":")) + script[end:]
+        new_bytes = new_script.encode("utf-8")
+        worker_path.write_bytes(new_bytes)
+        receipt[pwa_assets.WORKER] = [pwa_assets.integrity(new_bytes)]
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "离线脚本未登记文件名索引"):
+            pwa_assets.verify(self.out, data, parts)
+
+    def test_undeclared_legacy_site_without_optional_file_still_verifies(self):
+        self.build()
+        parts = {"p0026.js", "p0065.js"}
+        templates = ROOT / "templates"
+        (self.out / "name_index.js").unlink()
+        data = catalog(self.out)
+        data.pop("name_index")
+        plan = pwa_assets.plan(self.out, templates)
+        pwa_assets.publish(self.out, templates, data, data["shard_integrity"], plan)
+        fresh = catalog(self.out)
+        self.assertNotIn("name_index", fresh)
+        receipt = json.loads((self.out / pwa_assets.RECEIPT).read_text(encoding="utf-8"))
+        self.assertNotIn("name_index.js", receipt)
+        pwa_assets.verify(self.out, fresh, parts)

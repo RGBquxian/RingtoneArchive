@@ -335,7 +335,9 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.local and path == "/index/catalog_data.js":
             # 兼容本批前生成的目录。旧版会把绝对素材路径写入 meta。
             return self.public_catalog()
-        if not self.local and path == "/index/name_index.js":
+        optional = path[len("/index/"):] if path.startswith("/index/") else ""
+        if (not self.local and optional in _paths.OPTIONAL_SITE_FILES
+                and _paths.OPTIONAL_METADATA.get(optional) == "name_index"):
             if not self.public_index_matches():
                 return None
         return super().send_head()
