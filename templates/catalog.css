@@ -1541,7 +1541,8 @@ body.dark-theme .ch-rank.r1{color:#fbbf24}body.dark-theme .ch-rank.r2{color:#cbd
 .fs-status{font-weight:600;color:var(--accent)}
 .fs-status.error{color:#dc2626}
 .fs-status.loading{color:var(--muted)}
-.cards.list-view .card-file-hits{display:none}
+.cards.list-view .card-file-hits{display:flex;flex-wrap:nowrap;grid-column:1 / -1;min-width:0;overflow:hidden;margin-top:-2px}
+.cards.list-view .card-file-hits .file-hit-sample,.cards.list-view .card-file-hits .file-hit-more{display:none}
 @media (max-width:560px){.search-mode-toggle{padding:6px 8px;font-size:11px}}
 .file-table tr.file-row-hit td{background:var(--accent-soft)}
 .file-table tr.file-row-hit td:first-child{box-shadow:inset 3px 0 0 var(--accent)}

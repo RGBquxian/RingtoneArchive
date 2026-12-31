@@ -352,6 +352,52 @@ module.exports = {
     }
   },
 
+  async 'search: requested page is held while filename index loads and clamped after it resolves'() {
+    const entries = Array.from({length: 200}, (_, i) => [0, 'alarm_' + i + '.mp3']);
+    const index = {schema: 2, owners: ['a'], entries};
+    let release = null;
+    const t = load('#q=alarm&fs=1&page=4', {onScript(el, win) { release = () => { win.CATALOG_NAME_INDEX = index; el.onload(); }; }});
+    assert.equal(t.S.page, 4);
+    assert.equal(t.fileSearchPageHold(), true);           // 索引尚未就绪：保留请求页码，渲染层不夹取也不写回
+    let w = t.pageWindow(0, 48, t.S.page, t.fileSearchPageHold());
+    assert.equal(w.page, 4); assert.equal(w.held, true);
+    const pending = t.nameSearchLoad();
+    release();
+    await pending;
+    assert.equal(t.fileSearchPageHold(), false);
+    const total = t.nameSearchResult().totalFiles;
+    assert.equal(total, 200);
+    w = t.pageWindow(total, 48, 4, false);
+    assert.equal(w.page, 4); assert.equal(w.pages, 5); assert.equal(w.start, 144);
+    // 超出末页：索引就绪后按真实页数收敛
+    w = t.pageWindow(total, 48, 999, false);
+    assert.equal(w.page, 5); assert.equal(w.start, 192);
+    // 普通列表不保留越界页码
+    w = t.pageWindow(10, 48, 4, false);
+    assert.equal(w.page, 1);
+  },
+
+  async 'search: error state keeps requested page until a successful retry'() {
+    let attempts = 0;
+    const entries = Array.from({length: 200}, (_, i) => [0, 'alarm_' + i + '.mp3']);
+    const index = {schema: 2, owners: ['a'], entries};
+    const t = load('', {onScript(el, win) {
+      attempts++;
+      if (attempts === 1) Promise.resolve().then(() => el.onerror && el.onerror());
+      else { win.CATALOG_NAME_INDEX = index; el.onload(); }
+    }});
+    Object.assign(t.S, {fileSearch: true, q: 'alarm', page: 4});
+    await assert.rejects(t.nameSearchLoad());
+    assert.equal(t.nameSearchStatus().error, '文件名索引加载失败');
+    assert.equal(t.fileSearchPageHold(), true);           // 加载失败页同样保留请求页码
+    assert.equal(t.pageWindow(0, 48, 4, t.fileSearchPageHold()).page, 4);
+    t.nameSearchRetry();
+    await t.nameSearchLoad();
+    assert.equal(t.fileSearchPageHold(), false);
+    assert.equal(t.nameSearchStatus().hits.totalFiles, 200);
+    assert.equal(t.pageWindow(200, 48, 4, false).page, 4);
+  },
+
   'URL: filename search flag round-trips'() {
     const t = load();
     t.S.fileSearch = true;

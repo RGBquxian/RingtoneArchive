@@ -3656,6 +3656,7 @@
     S.fileExt = ""; S.fileQm = ""; S.fileMin = null; S.fileMax = null;
     S.fileFocusRow = null; S.fileHighlightObj = null;
     S.filePage = 1;
+    var fpe = $("file-panel"); if (fpe && fpe.removeAttribute) fpe.removeAttribute("data-file-pkg");
     return true;
   }
 
@@ -3752,6 +3753,7 @@
   }
 
   function toggleFileSearch(on) {
+    cancelSearchQTimer();
     S.fileSearch = on === undefined ? !S.fileSearch : !!on;
     S.page = 1;
     syncFileSearchUi();
@@ -3763,6 +3765,18 @@
     try { var qi = $("q"); if (qi && qi.focus) qi.focus(); } catch (e) {}
   }
 
+  // 文件浏览/冷启动共用的分页窗口：文件名索引未就绪（加载中或加载失败）时保留请求页码，
+  // 等索引就绪后再按真实页数校正并写回 URL；普通列表直接收敛到 1..pages。
+  function pageWindow(total, pageSize, page, hold) {
+    var pages = Math.max(1, Math.ceil(total / pageSize));
+    var wanted = Math.max(1, parseInt(page, 10) || 1);
+    if (hold) return { pages: pages, page: wanted, start: (wanted - 1) * pageSize, held: true };
+    var clamped = Math.min(pages, wanted);
+    return { pages: pages, page: clamped, start: (clamped - 1) * pageSize, held: false };
+  }
+  function fileSearchPageHold() {
+    return !!(S.fileSearch && String(S.q || "").trim() && !NAME_INDEX);
+  }
   function filtered() {
     var q = S.q.trim().toLowerCase();
     var fileMode = !!S.fileSearch;
@@ -5341,9 +5355,129 @@
       return true;
     });
   }
+  /* ---------- 文件浏览面板：外壳只构建一次，输入时仅刷新摘要与结果表 ---------- */
+  var FILE_Q_TIMER = 0, FILE_Q_COMPOSING = false;
+  function filePanelStamp(fp) { return fp && fp.getAttribute ? (fp.getAttribute("data-file-pkg") || "") : ""; }
+  function clearFilePanelStamp(fp) { if (fp && fp.removeAttribute) fp.removeAttribute("data-file-pkg"); }
+  function cancelFileQTimer() {
+    if (FILE_Q_TIMER) { clearTimeout(FILE_Q_TIMER); FILE_Q_TIMER = 0; }
+    FILE_Q_COMPOSING = false;
+  }
+  function scheduleFileRefresh(delay) {
+    if (FILE_Q_TIMER) clearTimeout(FILE_Q_TIMER);
+    FILE_Q_TIMER = setTimeout(function () { FILE_Q_TIMER = 0; refreshFileResults(); }, delay === undefined ? 80 : delay);
+  }
+  function fileBaseRows() {
+    var pkgId = SUB[S.filePkg] ? SUB[S.filePkg].pkg : S.filePkg;
+    var all = FILE_BY_PKG[pkgId] || [];
+    if (!SUB[S.filePkg]) return all;
+    return all.filter(function (f) { return f.sp === S.filePkg; });
+  }
+  function syncFileQPlaceholder() {
+    var inp = $("file-q");
+    if (inp) inp.placeholder = S.fileScope === "name" ? "搜索文件名（仅文件名；多个词用空格分隔）" : "搜索文件名或目录";
+  }
+  function syncFileControls() {
+    var q = $("file-q"), sc = $("file-scope"), ext = $("file-ext"), qm = $("file-qm"), mn = $("file-min"), mx = $("file-max");
+    if (q) q.value = S.fileQ;
+    if (sc) sc.value = S.fileScope === "name" ? "name" : "path";
+    if (ext) ext.value = S.fileExt || "";
+    if (qm) qm.value = S.fileQm || "";
+    if (mn) mn.value = S.fileMin === null ? "" : String(S.fileMin);
+    if (mx) mx.value = S.fileMax === null ? "" : String(S.fileMax);
+    syncFileQPlaceholder();
+  }
+  function fileRowHtml(f) {
+    var can = playable(f), ext = fileExt(f), pm = playMode(ext);
+    var formatText = (f.e||'—').toUpperCase()+(pm==='synth'?' · 合成播放':pm==='transcode'?' · 转码播放':'');
+    return '<tr'+(f===S.fileHighlightObj?' class="file-row-hit"':'')+'><td><span class="file-subtag">'+esc(f.sp||f.p)+'</span></td><td class="file-path"><b>'+esc(f.n||'—')+'</b>'+(f.d?'<small>'+esc(f.d)+'</small>':'')+'</td><td><span class="format-tag '+(can?'format-playable':'format-other')+'">'+esc(formatText)+'</span></td><td class="num">'+fmtSize(f.s)+'</td><td class="file-qm-cell">'+qmSelectHtml(qmFileTarget(f), "qm-select-sm")+'</td><td class="file-actions">'+(can?'<button class="primary-action small" data-play="'+esc(f.p)+'" data-dir="'+esc(f.d||'')+'" data-name="'+esc(f.n||'')+'">播放</button> <button class="ghost small" data-queue-add="'+esc(JSON.stringify(f))+'">队列</button>':'<span class="unsupported" title="'+esc(unsupportedReason(f))+'">不可试听</span>')+' <button class="ghost small fav-toggle'+(isFavorite(f)?' on':'')+'" data-fav-toggle="'+esc(JSON.stringify(f))+'" aria-pressed="'+(isFavorite(f)?'true':'false')+'" title="加入或移出收藏">'+(isFavorite(f)?'★ 已收藏':'☆ 收藏')+'</button></td></tr>';
+  }
+  function buildFilePanelShell(fp, target) {
+    cancelFileQTimer();
+    var baseRows = fileBaseRows();
+    var exts = {}; baseRows.forEach(function (f) { if (f.e) exts[f.e] = 1; });
+    var fileQmOpts = '<option value="">全部</option><option value="none"' + (S.fileQm === "none" ? " selected" : "") + '>未标记</option>' + QM_ORDER.map(function (m) { return '<option value="' + m + '"' + (S.fileQm === m ? " selected" : "") + '>' + esc(qmLabel(m)) + '</option>'; }).join("");
+    fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览 <span class="d-note">· '+esc(target.name||S.filePkg)+'</span></h3></div><div class="file-panel-actions"><button class="ghost small" id="file-back-list" title="返回铃声列表（保留当前筛选）">← 返回列表</button>' + (S.detailReturn ? '<button class="ghost small" id="file-back-detail">返回详情</button>' : '') + '</div></div>' +
+        '<div class="file-summary" id="file-summary"></div>' +
+        '<div class="analysis-tools file-tools"><label><span>搜索范围</span><select id="file-scope"><option value="path"'+(S.fileScope==='name'?'':' selected')+'>文件名或目录</option><option value="name"'+(S.fileScope==='name'?' selected':'')+'>仅文件名</option></select></label><label class="tool-search"><span>⌕</span><input id="file-q" placeholder="'+(S.fileScope==='name'?'搜索文件名（仅文件名；多个词用空格分隔）':'搜索文件名或目录')+'" value="'+esc(S.fileQ)+'"></label><label><span>格式</span><select id="file-ext"><option value="">全部格式</option>' + Object.keys(exts).sort().map(function(e){return '<option value="'+esc(e)+'"'+(S.fileExt===e?' selected':'')+'>'+esc(e.toUpperCase())+'</option>';}).join('') + '</select></label>' +
+        '<label><span>质量标记</span><select id="file-qm">' + fileQmOpts + '</select></label>' +
+        '<label><span>大小范围</span><div class="size-range"><input id="file-min" type="number" placeholder="最小字节" value="'+(S.fileMin===null?'':S.fileMin)+'"><b>—</b><input id="file-max" type="number" placeholder="最大字节" value="'+(S.fileMax===null?'':S.fileMax)+'"></div></label></div>' +
+        '<div id="file-results"></div>';
+    fp.setAttribute("data-file-pkg", S.filePkg);
+    var backDetail = $("file-back-detail"); if (backDetail) backDetail.onclick = function () {
+      var id = S.detailReturn; S.detailReturn = ""; cancelFileQTimer();
+      restoreFilePrev(); S.analysis = ""; S.fileHighlightObj = null; S.fileFocusRow = null; render(); if (id) openDrawer(id);
+    };
+    var backList = $("file-back-list"); if (backList) backList.onclick = function () {
+      cancelFileQTimer(); restoreFilePrev(); S.analysis = ""; S.detailReturn = "";
+      S.fileHighlightObj = null; S.fileFocusRow = null; syncArchiveNavigation("all"); render(); window.scrollTo({top:0,behavior:"smooth"});
+    };
+    $("file-scope").onchange = function () {
+      cancelFileQTimer(); S.fileScope = this.value === "name" ? "name" : "path"; S.filePage = 1; S.fileFocusRow = null; S.fileHighlightObj = null;
+      syncFileQPlaceholder(); refreshFileResults();
+    };
+    var qInput = $("file-q");
+    qInput.oninput = function (e) {
+      if (FILE_Q_COMPOSING || e.isComposing) return;   // 输入法合成中不刷新结果
+      S.fileQ = this.value; S.filePage = 1; S.fileHighlightObj = null; scheduleFileRefresh(80);
+    };
+    qInput.addEventListener("compositionstart", function () {
+      FILE_Q_COMPOSING = true;
+      if (FILE_Q_TIMER) { clearTimeout(FILE_Q_TIMER); FILE_Q_TIMER = 0; }
+    });
+    qInput.addEventListener("compositionend", function () {
+      FILE_Q_COMPOSING = false;
+      S.fileQ = this.value; S.filePage = 1; S.fileHighlightObj = null; scheduleFileRefresh(80);
+    });
+    qInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault(); cancelFileQTimer();
+        S.fileQ = this.value; S.filePage = 1; S.fileHighlightObj = null; refreshFileResults();
+      }
+    });
+    $("file-ext").onchange = function () { cancelFileQTimer(); S.fileExt = this.value; S.filePage = 1; S.fileHighlightObj = null; refreshFileResults(); };
+    $("file-qm").onchange = function () { cancelFileQTimer(); S.fileQm = this.value; S.filePage = 1; S.fileHighlightObj = null; refreshFileResults(); };
+    $("file-min").onchange = function () { cancelFileQTimer(); S.fileMin = parseInt(this.value, 10); if (isNaN(S.fileMin)) S.fileMin = null; S.filePage = 1; S.fileHighlightObj = null; refreshFileResults(); };
+    $("file-max").onchange = function () { cancelFileQTimer(); S.fileMax = parseInt(this.value, 10); if (isNaN(S.fileMax)) S.fileMax = null; S.filePage = 1; S.fileHighlightObj = null; refreshFileResults(); };
+  }
+  function refreshFileResults() {
+    if (S.analysis !== "files") return;
+    var box = $("file-results"); if (!box) return;
+    var pkgId = SUB[S.filePkg] ? SUB[S.filePkg].pkg : S.filePkg;
+    var rows = getFilteredFiles();
+    if (S.fileFocusRow !== null && S.fileFocusRow !== undefined) {
+      var baseRows = FILE_BY_PKG[pkgId] || [];
+      var focusPos = -1;
+      for (var fi = 0; fi < rows.length; fi++) { if (baseRows.indexOf(rows[fi]) === S.fileFocusRow) { focusPos = fi; break; } }
+      if (focusPos >= 0) { S.filePage = Math.floor(focusPos / S.filePageSize) + 1; S.fileHighlightObj = rows[focusPos]; }
+      S.fileFocusRow = null;
+    }
+    var pages = Math.max(1, Math.ceil(rows.length / S.filePageSize));
+    if (S.filePage > pages) S.filePage = pages;
+    if (S.filePage < 1) S.filePage = 1;
+    var pageRows = rows.slice((S.filePage - 1) * S.filePageSize, S.filePage * S.filePageSize);
+    var playableCount = rows.filter(playable).length;
+    var exts = {}; rows.forEach(function (f) { if (f.e) exts[f.e] = 1; });
+    var formatCount = Object.keys(exts).length;
+    var summary = $("file-summary");
+    if (summary) summary.innerHTML = '<div><strong>'+fmtNum(rows.length)+'</strong><span>匹配文件</span></div><div><strong>'+fmtNum(playableCount)+'</strong><span>可试听</span></div><div><strong>'+fmtNum(formatCount)+'</strong><span>文件格式</span></div>';
+    box.innerHTML = rows.length
+      ? '<div class="file-list"><table class="analysis-table file-table"><thead><tr><th>子包</th><th>文件</th><th>格式</th><th>大小</th><th>标记</th><th>操作</th></tr></thead><tbody>' + pageRows.map(fileRowHtml).join('') + '</tbody></table></div><div class="pager file-pager"><button id="file-prev">‹</button><span>'+S.filePage+' / '+pages+'</span><button id="file-next">›</button></div>'
+      : stateBox({kind:"empty",title:"没有符合条件的文件",text:"当前筛选条件下没有匹配的文件，试试放宽关键词、格式、大小范围或质量标记条件。",actions:'<button type="button" class="ghost small" id="file-clear-filters">清除文件筛选</button>'});
+    var fpv = $("file-prev"); if (fpv) fpv.onclick = function () { cancelFileQTimer(); if (S.filePage > 1) { S.filePage--; refreshFileResults(); } };
+    var fnx = $("file-next"); if (fnx) fnx.onclick = function () { cancelFileQTimer(); if (S.filePage < pages) { S.filePage++; refreshFileResults(); } };
+    var fcf = $("file-clear-filters"); if (fcf) fcf.onclick = function () {
+      cancelFileQTimer(); S.fileQ = ""; S.fileExt = ""; S.fileQm = ""; S.fileMin = null; S.fileMax = null; S.fileScope = "path";
+      S.filePage = 1; S.fileFocusRow = null; S.fileHighlightObj = null; syncFileControls(); refreshFileResults();
+    };
+  }
   function renderAnalysis() {
     var fp = $("file-panel"), op = $("overlap-panel"), sp = $("stats-panel"), rp = $("random-panel"), qp = $("quality-panel"), ipn = $("intake-panel"), cp = $("charts-panel");
     fp.hidden = S.analysis !== "files"; op.hidden = S.analysis !== "overlap"; if (sp) sp.hidden = S.analysis !== "stats"; if (rp) rp.hidden = S.analysis !== "random"; if (qp) qp.hidden = S.analysis !== "quality"; if (ipn) ipn.hidden = S.analysis !== "intake"; if (cp) cp.hidden = S.analysis !== "charts"; var bkp = $("backup-panel"); if (bkp) bkp.hidden = S.analysis !== "backup";
+    if (S.analysis !== "files") {
+      cancelFileQTimer();
+      clearFilePanelStamp(fp);
+    }
     if (S.analysis === "intake") { renderIntake(); return; }
     if (S.analysis === "backup") { renderBackup(); return; }
     if (S.analysis === "stats") { renderStats(); return; }
@@ -5353,6 +5487,8 @@
     if (S.analysis === "files") {
       if (!S.filePkg && PKG[S.pendingFilePkg]) { S.filePkg = S.pendingFilePkg; S.pendingFilePkg = ""; }
       var needPkg = S.filePkg ? (SUB[S.filePkg] ? SUB[S.filePkg].pkg : S.filePkg) : "";
+      var shellReady = !!(S.filePkg && (PKG[S.filePkg] || SUB[S.filePkg]) && needPkg && !FILE_FAILED[needPkg] && FILE_BY_PKG[needPkg]);
+      if (!shellReady) { cancelFileQTimer(); clearFilePanelStamp(fp); }
       if (needPkg && FILE_FAILED[needPkg]) {
         var fileOffline = FILE_FAILED[needPkg] === "offline" || navigator.onLine === false;
         var fileBox = fileOffline
@@ -5369,29 +5505,10 @@
       if (needPkg && !FILE_BY_PKG[needPkg]) { fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + stateBox({kind:"loading",title:"正在加载文件清单…",text:"该包的文件索引按需读取，请稍候。"}); filesFor(needPkg, function(){ renderAnalysis(); }); return; }
       var target = (S.filePkg && (PKG[S.filePkg] || SUB[S.filePkg])) || null;
       if (!target) { fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + stateBox({kind:"empty",title:"还没有选择要浏览的包",text:"请从包详情中点「打开文件浏览」，或在主列表先筛选出目标包后再进入文件浏览。",actions:'<button type="button" class="primary-action small" id="file-empty-pick">打开第一个可见包</button><button type="button" class="ghost small" id="file-empty-back">返回列表</button>'}); var fpPick=$("file-empty-pick"); if(fpPick) fpPick.onclick=function(){var id=firstVisiblePkg(); if(id){S.pendingFilePkg=id; S.filePkg=""; renderAnalysis();} else notify("当前列表没有可浏览的包，请先放宽筛选","info",2200);}; var fpBack=$("file-empty-back"); if(fpBack) fpBack.onclick=function(){S.analysis="";syncArchiveNavigation("all");render();}; return; }
-      var rows = getFilteredFiles();
-      if (S.fileFocusRow !== null && S.fileFocusRow !== undefined) {
-        var baseRows = FILE_BY_PKG[needPkg] || [];
-        var focusPos = -1;
-        for (var fi = 0; fi < rows.length; fi++) { if (baseRows.indexOf(rows[fi]) === S.fileFocusRow) { focusPos = fi; break; } }
-        if (focusPos >= 0) { S.filePage = Math.floor(focusPos / S.filePageSize) + 1; S.fileHighlightObj = rows[focusPos]; }
-        S.fileFocusRow = null;   // 只在进入时定位一次，之后手动翻页不受影响
+      if (!(filePanelStamp(fp) === S.filePkg && $("file-results") && $("file-q"))) {
+        buildFilePanelShell(fp, target);
       }
-      var exts = {}; rows.forEach(function (f) { if (f.e) exts[f.e] = 1; });
-      var pages = Math.max(1, Math.ceil(rows.length / S.filePageSize)); if (S.filePage > pages) S.filePage = pages;
-      var pageRows = rows.slice((S.filePage-1)*S.filePageSize, S.filePage*S.filePageSize);
-      var playableCount = rows.filter(playable).length, formatCount = Object.keys(exts).length;
-      var fileQmOpts = '<option value="">全部</option><option value="none"' + (S.fileQm === "none" ? " selected" : "") + '>未标记</option>' + QM_ORDER.map(function (m) { return '<option value="' + m + '"' + (S.fileQm === m ? " selected" : "") + '>' + esc(qmLabel(m)) + '</option>'; }).join("");
-      fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览 <span class="d-note">· '+esc(target.name||S.filePkg)+'</span></h3></div><div class="file-panel-actions"><button class="ghost small" id="file-back-list" title="返回铃声列表（保留当前筛选）">← 返回列表</button>' + (S.detailReturn ? '<button class="ghost small" id="file-back-detail">返回详情</button>' : '') + '</div></div>' +
-        '<div class="file-summary"><div><strong>'+fmtNum(rows.length)+'</strong><span>匹配文件</span></div><div><strong>'+fmtNum(playableCount)+'</strong><span>可试听</span></div><div><strong>'+fmtNum(formatCount)+'</strong><span>文件格式</span></div></div>' +
-        '<div class="analysis-tools file-tools"><label><span>搜索范围</span><select id="file-scope"><option value="path"'+(S.fileScope==='name'?'':' selected')+'>文件名或目录</option><option value="name"'+(S.fileScope==='name'?' selected':'')+'>仅文件名</option></select></label><label class="tool-search"><span>⌕</span><input id="file-q" placeholder="'+(S.fileScope==='name'?'搜索文件名（仅文件名；多个词用空格分隔）':'搜索文件名或目录')+'" value="'+esc(S.fileQ)+'"></label><label><span>格式</span><select id="file-ext"><option value="">全部格式</option>' + Object.keys(exts).sort().map(function(e){return '<option value="'+esc(e)+'"'+(S.fileExt===e?' selected':'')+'>'+esc(e.toUpperCase())+'</option>';}).join('') + '</select></label>' +
-        '<label><span>质量标记</span><select id="file-qm">' + fileQmOpts + '</select></label>' +
-        '<label><span>大小范围</span><div class="size-range"><input id="file-min" type="number" placeholder="最小字节" value="'+(S.fileMin===null?'':S.fileMin)+'"><b>—</b><input id="file-max" type="number" placeholder="最大字节" value="'+(S.fileMax===null?'':S.fileMax)+'"></div></label></div>' +
-(rows.length ? '<div class="file-list"><table class="analysis-table file-table"><thead><tr><th>子包</th><th>文件</th><th>格式</th><th>大小</th><th>标记</th><th>操作</th></tr></thead><tbody>' + pageRows.map(function(f){ var can=playable(f), ext=fileExt(f), pm=playMode(ext), formatText=(f.e||'—').toUpperCase()+(pm==='synth'?' · 合成播放':pm==='transcode'?' · 转码播放':''); return '<tr'+(f===S.fileHighlightObj?' class="file-row-hit"':'')+'><td><span class="file-subtag">'+esc(f.sp||f.p)+'</span></td><td class="file-path"><b>'+esc(f.n||'—')+'</b>'+(f.d?'<small>'+esc(f.d)+'</small>':'')+'</td><td><span class="format-tag '+(can?'format-playable':'format-other')+'">'+esc(formatText)+'</span></td><td class="num">'+fmtSize(f.s)+'</td><td class="file-qm-cell">'+qmSelectHtml(qmFileTarget(f), "qm-select-sm")+'</td><td class="file-actions">'+(can?'<button class="primary-action small" data-play="'+esc(f.p)+'" data-dir="'+esc(f.d||'')+'" data-name="'+esc(f.n||'')+'">播放</button> <button class="ghost small" data-queue-add="'+esc(JSON.stringify(f))+'">队列</button>':'<span class="unsupported" title="'+esc(unsupportedReason(f))+'">不可试听</span>')+' <button class="ghost small fav-toggle'+(isFavorite(f)?' on':'')+'" data-fav-toggle="'+esc(JSON.stringify(f))+'" aria-pressed="'+(isFavorite(f)?'true':'false')+'" title="加入或移出收藏">'+(isFavorite(f)?'★ 已收藏':'☆ 收藏')+'</button></td></tr>';}).join('') + '</tbody></table></div><div class="pager file-pager"><button id="file-prev">‹</button><span>'+S.filePage+' / '+pages+'</span><button id="file-next">›</button></div>' : stateBox({kind:"empty",title:"没有符合条件的文件",text:"当前筛选条件下没有匹配的文件，试试放宽关键词、格式、大小范围或质量标记条件。",actions:'<button type="button" class="ghost small" id="file-clear-filters">清除文件筛选</button>'}));
-      var backDetail=$("file-back-detail"); if(backDetail) backDetail.onclick=function(){var id=S.detailReturn;S.detailReturn="";restoreFilePrev();S.analysis="";render();if(id)openDrawer(id);};
-      var backList=$("file-back-list"); if(backList) backList.onclick=function(){restoreFilePrev();S.analysis="";S.detailReturn="";S.fileHighlightObj=null;S.fileFocusRow=null;syncArchiveNavigation("all");render();window.scrollTo({top:0,behavior:"smooth"});};
-      $("file-scope").onchange=function(){S.fileScope=this.value==="name"?"name":"path";S.filePage=1;S.fileFocusRow=null;S.fileHighlightObj=null;renderAnalysis();}; $("file-q").oninput=function(){S.fileQ=this.value;S.filePage=1;S.fileHighlightObj=null;renderAnalysis();}; $("file-ext").onchange=function(){S.fileExt=this.value;S.filePage=1;S.fileHighlightObj=null;renderAnalysis();}; $("file-qm").onchange=function(){S.fileQm=this.value;S.filePage=1;S.fileHighlightObj=null;renderAnalysis();}; $("file-min").onchange=function(){S.fileMin=parseInt(this.value,10);if(isNaN(S.fileMin))S.fileMin=null;S.filePage=1;S.fileHighlightObj=null;renderAnalysis();}; $("file-max").onchange=function(){S.fileMax=parseInt(this.value,10);if(isNaN(S.fileMax))S.fileMax=null;S.filePage=1;S.fileHighlightObj=null;renderAnalysis();}; var fpv=$("file-prev"); if(fpv) fpv.onclick=function(){if(S.filePage>1){S.filePage--;renderAnalysis();}}; var fnx=$("file-next"); if(fnx) fnx.onclick=function(){if(S.filePage<pages){S.filePage++;renderAnalysis();}};
-      var fcf=$("file-clear-filters"); if(fcf) fcf.onclick=function(){S.fileQ="";S.fileExt="";S.fileQm="";S.fileMin=null;S.fileMax=null;S.fileScope="path";S.filePage=1;S.fileFocusRow=null;S.fileHighlightObj=null;renderAnalysis();};
+      refreshFileResults();
     } else if (S.analysis === "overlap") {
       var dupCount = 0, dupMembersAll = 0;
       (C.dup_groups || []).forEach(function (g) { dupNonPrimaryMembers(g).forEach(function (id) { dupMembersAll++; if (qmOf("pkg:" + id) === "dup") dupCount++; }); });
@@ -5447,10 +5564,12 @@
     var list = filtered();
     renderNavigation(list);
     var total = list.length;
-    var pages = Math.max(1, Math.ceil(total / S.pageSize));
-    if (S.page > pages) S.page = pages;
-    var start = (S.page - 1) * S.pageSize;
-    var pageItems = list.slice(start, start + S.pageSize);
+    var holdPage = fileSearchPageHold();
+    var pg = pageWindow(total, S.pageSize, S.page, holdPage);
+    var pages = pg.pages;
+    S.page = pg.page;
+    var start = pg.start;
+    var pageItems = holdPage ? [] : list.slice(start, start + S.pageSize);
 
     var info = $("result-info");
     var scope = S.view === "all" ? "条目（整包 + 子包）" : (S.view === "pkg" ? "整包" : (S.view === "sub" ? "子包" : "整理候选"));
@@ -5491,7 +5610,7 @@
     if (fsr) fsr.onclick = function () { nameSearchRetry(); };
 
     renderPager(pages, total);
-    writeHash();
+    if (!holdPage) writeHash();   // 索引未就绪时保留地址里的 page，等加载成功/超出末页后再校准
   }
 
   function renderPager(pages, total) {
@@ -6570,7 +6689,22 @@
     if (box) Array.prototype.forEach.call(box.querySelectorAll(".search-suggestion"), function (b) { b.classList.remove("on"); b.setAttribute("aria-selected", "false"); });
     if (input) input.removeAttribute("aria-activedescendant");
   }
+  var SEARCH_Q_TIMER = 0, SEARCH_Q_COMPOSING = false;
+  function cancelSearchQTimer() {
+    if (SEARCH_Q_TIMER) { clearTimeout(SEARCH_Q_TIMER); SEARCH_Q_TIMER = 0; }
+    SEARCH_Q_COMPOSING = false;
+  }
+  function applySearchQuery(value) {
+    S.q = String(value || ""); S.page = 1;
+    var ex = exitPanelView(); render(); if (ex) window.scrollTo({ top: 0, behavior: "smooth" });
+    renderSearchSuggestions();
+  }
+  function scheduleSearchQ(value, delay) {
+    if (SEARCH_Q_TIMER) clearTimeout(SEARCH_Q_TIMER);
+    SEARCH_Q_TIMER = setTimeout(function () { SEARCH_Q_TIMER = 0; applySearchQuery(value); }, delay === undefined ? 80 : delay);
+  }
   function searchSubmit() {
+    cancelSearchQTimer();
     S.q = $("q").value.trim(); saveSearchHistory(S.q); S.page = 1;
     var ex = exitPanelView(); render(); if (ex) window.scrollTo({ top: 0, behavior: "smooth" });
     closeSearchSuggestions();
@@ -6579,6 +6713,7 @@
     if (!row) return;
     var input = $("q"); if (!input) return;
     input.value = row.text;
+    cancelSearchQTimer();
     if (row.mode === "append") {
       // 补全 "品牌:" 后继续选值：不立即提交
       S.q = row.text; S.page = 1; var ex = exitPanelView(); render(); if (ex) window.scrollTo({ top: 0, behavior: "smooth" });
@@ -6638,9 +6773,19 @@
     bindArchiveNavigation(document.querySelector(".mobile-bottom-nav"));
     Array.prototype.forEach.call(document.querySelectorAll(".nav-icon, .mobile-nav-icon"), function (el) { el.setAttribute("aria-hidden", "true"); });
     syncArchiveNavigation(S.favoriteOnly ? "favorites" : (S.playlistOnly ? "playlist" : (S.analysis || "all")));
-    $("q").addEventListener("input", debounce(function (e) {
-      S.q = e.target.value; S.page = 1; var ex=exitPanelView(); render(); if (ex) window.scrollTo({top:0,behavior:"smooth"}); renderSearchSuggestions();
-    }, 80));
+    var searchInput = $("q");
+    searchInput.addEventListener("input", function (e) {
+      if (SEARCH_Q_COMPOSING || e.isComposing) return;   // 中文输入法合成期间不提前搜索
+      scheduleSearchQ(e.target.value, 80);
+    });
+    searchInput.addEventListener("compositionstart", function () {
+      SEARCH_Q_COMPOSING = true;
+      if (SEARCH_Q_TIMER) { clearTimeout(SEARCH_Q_TIMER); SEARCH_Q_TIMER = 0; }
+    });
+    searchInput.addEventListener("compositionend", function (e) {
+      SEARCH_Q_COMPOSING = false;
+      scheduleSearchQ(e.target.value, 80);
+    });
     $("q").addEventListener("focus", renderSearchSuggestions);
     var qFileModeBtn = $("q-file-mode");
     if (qFileModeBtn) qFileModeBtn.addEventListener("click", function () { toggleFileSearch(); });
@@ -6736,6 +6881,7 @@
       }
     });
     $("q-clear").addEventListener("click", function () {
+      cancelSearchQTimer();
       $("q").value = ""; S.q = ""; S.page = 1; var ex=exitPanelView(); render(); if (ex) window.scrollTo({top:0,behavior:"smooth"}); $("q").focus();
     });
     $("filter-chips").addEventListener("click", function(e){
@@ -6749,6 +6895,7 @@
     }
     document.addEventListener("keydown", function (e) {
       if (HELP_OPEN) return;
+      if (e.defaultPrevented) return;
       if (e.key === "j" || e.key === "k") {
         if (["INPUT","SELECT","TEXTAREA"].indexOf(document.activeElement.tagName) >= 0) return;
         var cards = Array.prototype.slice.call(document.querySelectorAll("#cards .card")); if (!cards.length) return;
@@ -6939,6 +7086,7 @@
       var info = $("result-info"); if (info) { info.classList.add("flash-feedback"); setTimeout(function(){ info.classList.remove("flash-feedback"); }, 900); }
     });
     $("reset").addEventListener("click", function () {
+      cancelSearchQTimer();
       S.q = ""; S.view = "all"; S.src.clear(); S.conf.clear(); S.gran.clear(); S.family = ""; S.kind = ""; S.brand = ""; S.pendingBrand = ""; S.selectedId = ""; S.alpha = "";
       S.yFrom = null; S.yTo = null; S.dupOnly = false; S.qmFilter.clear(); S.page = 1;
       $("q").value = ""; $("y-from").value = ""; $("y-to").value = "";
@@ -6965,10 +7113,12 @@
     $("breadcrumbs").addEventListener("click", function(e){ if(e.target.closest("[data-crumb]")){S.view="all";S.brand="";S.alpha="";S.page=1;initFilters();render();} });
     $("queue-mask").addEventListener("click", closeQueueDrawer); $("queue-drawer-close").addEventListener("click", closeQueueDrawer); $("queue-drawer").addEventListener("click", function(e){var p=e.target.closest("[data-drawer-queue-play]");if(p){S.playlistIndex=parseInt(p.getAttribute("data-drawer-queue-play"),10)-1;playNext();closeQueueDrawer();return;}var r=e.target.closest("[data-drawer-queue-remove]");if(r){queueRemoveAt(parseInt(r.getAttribute("data-drawer-queue-remove"),10));renderQueueDrawer();notify("已移除队列项","success",1400);return;}if(e.target.closest("#drawer-queue-clear")){S.playlist=[];S.playlistIndex=-1;queueSave();renderQueueDrawer();notify("已清空播放队列","success",1600);return;}if(e.target.closest("[data-queue-browse]")){closeQueueDrawer();S.favoriteOnly=false;S.playlistOnly=false;S.detailReturn="";S.analysis="files";if(!S.filePkg)S.pendingFilePkg=firstVisiblePkg()||"";syncArchiveNavigation("files");render();window.scrollTo({top:0,behavior:"smooth"});}});
     $("cards").addEventListener("keydown", function (e) {
-      if (e.target && e.target.closest && e.target.closest("select")) return;
+      // 仅当卡片本身获得焦点时响应 Enter / 空格；卡片内的按钮、下拉框使用原生键盘激活。
+      var target = e.target;
+      if (!target || !target.classList || !target.classList.contains("card")) return;
       if (e.key === "Enter" || e.key === " ") {
-        var card = e.target.closest(".card");
-        if (card) { e.preventDefault(); openDrawer(card.getAttribute("data-id")); }
+        e.preventDefault();
+        openDrawer(target.getAttribute("data-id"));
       }
     });
     var dm = $("drawer-mask"), dc = $("drawer-close");
@@ -7002,7 +7152,7 @@
         if (fb) { var fileTargetId = fb.getAttribute("data-files"); var drawerId = drawer.getAttribute("data-id") || fileTargetId;
           if (S.fileSearch && String(S.q || "").trim()) { fileHitTarget(fileTargetId); S.detailReturn = drawerId; }
           else { if (S.analysis !== "files") S.filePrev = { filePkg: S.filePkg, fileQ: S.fileQ, fileScope: S.fileScope, filePage: S.filePage, fileExt: S.fileExt, fileQm: S.fileQm, fileMin: S.fileMin, fileMax: S.fileMax };
-            S.analysis = "files"; S.filePkg = fileTargetId; S.detailReturn = drawerId; S.fileQ = ""; S.fileScope = "path"; S.fileExt = ""; S.fileQm = ""; S.fileMin = null; S.fileMax = null; S.filePage = 1; S.fileFocusRow = null; S.fileHighlightObj = null; }
+            S.analysis = "files"; S.filePkg = fileTargetId; S.detailReturn = drawerId; S.fileQ = ""; S.fileScope = "path"; S.fileExt = ""; S.fileQm = ""; S.fileMin = null; S.fileMax = null; S.filePage = 1; S.fileFocusRow = null; S.fileHighlightObj = null; var fpd = $("file-panel"); if (fpd && fpd.removeAttribute) fpd.removeAttribute("data-file-pkg"); }
           render(); closeDrawer(); return; }
         var gj = e.target.closest("[data-goto-overlap]");
         if (gj) { e.preventDefault(); closeDrawer(); qmGotoOverlap(); return; }
@@ -7180,6 +7330,7 @@
       setQualityMark(key) { QM[key] = {mark: "keep"}; },
       fileHitTarget, openFileHits, helpBodyHtml, fileHitRows, fileHitsCsv, exportFileHits, fileSearchInfoHtml,
       fileHitsCardHtml, fileMatchesQuery, fileQueryTerms, restoreFilePrev,
+      pageWindow, fileSearchPageHold,
       nameSearchLoad, nameSearchRetry, nameSearchResult: nameSearchCompute, nameIndexNormalize,
       nameSearchStatus() { return { loaded: !!NAME_INDEX, error: NAME_INDEX_ERROR, loadMs: NAME_INDEX_MS, hits: NAME_HITS }; },
       backupParse, backupMerge, backupReplace, bindBackupPanel,

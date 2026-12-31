@@ -10,7 +10,7 @@ function filteredPage() {
     fileMin: 100, fileMax: 200, filePage: 2, filePageSize: 1
   });
   t.renderAnalysis();
-  const panel = t.element('file-panel').innerHTML;
+  const panel = t.element('file-panel').innerHTML + t.element('file-summary').innerHTML + t.element('file-results').innerHTML;
   assert.match(panel, /<strong>2<\/strong><span>匹配文件/);
   assert.match(panel, /00002\.mp3/);
   assert.doesNotMatch(panel, /00001\.mp3/);
