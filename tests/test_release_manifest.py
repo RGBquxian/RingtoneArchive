@@ -26,7 +26,18 @@ class ReleaseManifestTests(unittest.TestCase):
     def save_artifact(self, path, content):
         path.write_bytes(content)
         digest = hashlib.sha256(content).hexdigest()
-        path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="utf8")
+        path.with_name(path.name + ".sha256").write_bytes(f"{digest}  {path.name}\r\n".encode("utf-8"))
+
+    def test_generator_emits_exact_release_text_and_refuses_empty_artifacts(self):
+        data = manifest.collect(self.folder)
+        manifest.write(self.folder, data)
+        for name in ("release-manifest.json", "release-notes.md"):
+            content = (self.folder / name).read_bytes()
+            self.assertNotIn(b"\r", content)
+            self.assertTrue(content.endswith(b"\n"))
+        self.save_artifact(self.installer, b"")
+        with self.assertRaisesRegex(ValueError, "为空"):
+            manifest.collect(self.folder)
 
     def test_read_may_refresh_access_time(self):
         # Windows 和 relatime 文件系统在读取旧文件时可自动刷新 atime。

@@ -27,7 +27,7 @@ function site() {
     if (!state.online || state.missed === name) throw Error('network interrupted');
     const value = body(name, state.version);
     if (req.integrity && 'sha256-' + sha(value) !== req.integrity) throw Error('integrity mismatch');
-    return new Response(value);
+    return new Response(value, {headers: state.noStore ? {'Cache-Control': 'private, No-Store'} : {}});
   }
   const caches = {
     async keys() { return [...stores.keys()]; },
@@ -178,6 +178,15 @@ module.exports = {
     state.online = false;
     assert.equal((await first.get(versioned(shard, old))).status, 503);
     assert.equal(await (await first.get('catalog.html', {mode: 'navigate'})).text(), 'catalog.html ' + old);
+  },
+  async 'PWA does not persist paired file lists or filename indexes marked no-store'() {
+    const {state, first, start} = site();
+    await start();
+    state.noStore = true;
+    const urls = [shard, 'name_index.js'].map(name => versioned(name, old));
+    for (const url of urls) assert.equal((await first.get(url)).status, 200);
+    state.online = false;
+    for (const url of urls) assert.equal((await first.get(url)).status, 503);
   },
   async 'PWA caches optional filename index on demand under the current version and serves it offline'() {
     const {state, first, start} = site();

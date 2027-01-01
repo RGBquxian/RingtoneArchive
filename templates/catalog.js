@@ -260,7 +260,9 @@
   }
   var LOCAL_SERVICE_DATA = null;
   var SERVICE_PROBED = false;    // 第 32 步：至少完成过一次 /__status 探测
-  var SERVICE_OFFLINE = false;   // 第 32 步：最近一次探测失败（本地服务未运行）
+  var SERVICE_OFFLINE = false;
+  var SERVICE_PAIR_EXPIRED = false;
+  var PAIR_EXPIRED_TEXT = "配对已过期，请重新扫码";
   function fmtUptime(sec) {
     sec = Math.max(0, parseInt(sec, 10) || 0);
     var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
@@ -505,6 +507,11 @@
     if (LOCAL_ADMIN && SERVICE_FFMPEG === null && typeof serviceFfmpegRefresh === "function") { if (!SERVICE_FFMPEG_TIMER) serviceFfmpegRefresh(); }
     var body = $("service-body"); if (!body) return;
     var d = LOCAL_SERVICE_DATA;
+    if (SERVICE_PAIR_EXPIRED) {
+      body.removeAttribute("data-service-qr-key");
+      body.innerHTML = stateBox({ kind: "warn", title: PAIR_EXPIRED_TEXT });
+      return;
+    }
     if (!d) {
       body.removeAttribute("data-service-qr-key");
       body.innerHTML = stateBox({ kind: "offline", title: "本地服务未运行", html: '当前只显示缓存内容，试听不可用。请在项目目录运行 <code>' + OFFLINE_SERVICE_CMD + '</code> 后刷新。', actions: '<button type="button" class="primary-action small" id="service-retry">重新检测</button>' });
@@ -512,7 +519,7 @@
       if (retryBtn) retryBtn.onclick = function () {
         waitForService(true, 8, function (ok) {
           if (ok) notify("本地服务已恢复", "success", 1800);
-          else notify("仍然无法连接本地服务，请确认已启动", "error", 2600);
+          else if (!SERVICE_PAIR_EXPIRED) notify("仍然无法连接本地服务，请确认已启动", "error", 2600);
         });
       };
       return;
@@ -608,7 +615,7 @@
   }
   function serviceQrCanvas(cb) {
     var url = (LOCAL_SERVICE_DATA && LOCAL_SERVICE_DATA.lan_url) || "";
-    if (!url) { cb(null, null); return; }
+    if (!url) { cb(null); return; }
     var size = 176, pad = 12, total = size + pad * 2, dpr = 2;
     function paint(source) {
       try {
@@ -617,13 +624,13 @@
         var g = canvas.getContext("2d");
         g.fillStyle = "#ffffff"; g.fillRect(0, 0, canvas.width, canvas.height);
         g.drawImage(source, pad * dpr, pad * dpr, size * dpr, size * dpr);
-        cb(canvas.toDataURL("image/png"), url);
-      } catch (e) { cb(null, url); }
+        cb(canvas.toDataURL("image/png"));
+      } catch (e) { cb(null); }
     }
     function fallbackRaster() {
       var img = new Image();
       img.onload = function () { paint(img); };
-      img.onerror = function () { cb(null, url); };
+      img.onerror = function () { cb(null); };
       img.src = serviceQrSrc(url);
     }
     // 先取 SVG 文本再作为矢量图绘制到 2× Canvas（边缘锐利）；任何一步失败则回退为绘制 <img>
@@ -648,27 +655,42 @@
     serviceQrDownload(SERVICE_STATUS_BASE + "/__qr?text=" + encodeURIComponent(url) + "&download=1", "ringtone-lan-qr.svg", "ringtone-lan-qr.svg");
   }
   function serviceQrDownloadPng() {
-    serviceQrCanvas(function (dataUrl, url) {
+    serviceQrCanvas(function (dataUrl) {
       if (!dataUrl) { notify("二维码 PNG 生成失败，请改用「下载 SVG」", "error", 2400); return; }
-      var fname = "ringtone-lan-qr-" + String(url).replace(/[^0-9A-Za-z]+/g, "-").replace(/^-+|-+$/g, "").slice(-28) + ".png";
+      var fname = "ringtone-lan-qr.png";
       serviceQrDownload(dataUrl, fname, fname);
     });
   }
+  // 定期探测、服务面板和试听错误共用同一套状态判断。403 不靠重试恢复。
+  function refreshServiceStatus(forcePanel, ignoreNetworkFailure) {
+    return fetch(SERVICE_STATUS_BASE + "/__status", { cache: "no-store" }).then(function (r) {
+      if (r.status === 403) return { expired: true };
+      if (!r.ok) throw new Error("服务不可用");
+      return r.json().then(function (data) { return { data: data }; });
+    }).catch(function () { return {}; }).then(function (result) {
+      if (ignoreNetworkFailure && !result.data && !result.expired) return null;
+      LOCAL_SERVICE_DATA = result.data || null;
+      SERVICE_PROBED = true;
+      SERVICE_PAIR_EXPIRED = !!result.expired;
+      SERVICE_OFFLINE = !result.data && !SERVICE_PAIR_EXPIRED;
+      if (result.data) {
+        applyServiceCaps(result.data);
+        setLocalStatusFromData(result.data);
+      } else if (SERVICE_PAIR_EXPIRED) {
+        setLocalStatus("offline", "配对已过期", PAIR_EXPIRED_TEXT);
+      } else {
+        setLocalStatus("offline", "离线模式", OFFLINE_STATUS_TEXT);
+      }
+      var box = $("service-panel");
+      if (forcePanel || (box && !box.hidden)) renderServicePanel();
+      updateOfflineBanner();
+      return LOCAL_SERVICE_DATA;
+    });
+  }
   function waitForService(expectOnline, tries, done) {
-    fetch(SERVICE_STATUS_BASE + "/__status", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("服务不可用或配对过期"); return r.json(); }).then(function (data) {
-      LOCAL_SERVICE_DATA = data;
-      SERVICE_PROBED = true; SERVICE_OFFLINE = false;
-      applyServiceCaps(data);
-      setLocalStatusFromData(data);
-      renderServicePanel();
-      updateOfflineBanner();
-      if (expectOnline) done(true, data);
-    }).catch(function () {
-      LOCAL_SERVICE_DATA = null;
-      SERVICE_PROBED = true; SERVICE_OFFLINE = true;
-      setLocalStatus("offline", "离线模式", OFFLINE_STATUS_TEXT);
-      renderServicePanel();
-      updateOfflineBanner();
+    return refreshServiceStatus(true).then(function (data) {
+      if (SERVICE_PAIR_EXPIRED) { done(false, null); return; }
+      if (data) { if (expectOnline) done(true, data); return; }
       if (!expectOnline) { done(true, null); return; }
       if (tries <= 0) { done(false, null); return; }
       window.setTimeout(function () { waitForService(expectOnline, tries - 1, done); }, 500);
@@ -681,7 +703,7 @@
       if (action === "stop") {
         window.setTimeout(function () {
           LOCAL_SERVICE_DATA = null;
-          SERVICE_PROBED = true; SERVICE_OFFLINE = true;
+          SERVICE_PROBED = true; SERVICE_OFFLINE = true; SERVICE_PAIR_EXPIRED = false;
           setLocalStatus("offline", "离线模式", OFFLINE_STATUS_TEXT);
           renderServicePanel();
           updateOfflineBanner();
@@ -932,27 +954,15 @@
   }
   function probeLocalService() {
     if (!window.fetch) return;
-    fetch(SERVICE_STATUS_BASE + "/__status", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("服务不可用或配对过期"); return r.json(); }).then(function (data) {
-      LOCAL_SERVICE_DATA = data;
-      SERVICE_PROBED = true; SERVICE_OFFLINE = false;
-      applyServiceCaps(data);
-      setLocalStatusFromData(data);
-      var box = $("service-panel");
-      if (box && !box.hidden) renderServicePanel();
-      updateOfflineBanner();
-    }).catch(function () {
-      LOCAL_SERVICE_DATA = null;
-      SERVICE_PROBED = true; SERVICE_OFFLINE = true;
-      setLocalStatus("offline", "离线模式", OFFLINE_STATUS_TEXT);
-      var box = $("service-panel");
-      if (box && !box.hidden) renderServicePanel();
-      updateOfflineBanner();
-    });
+    return refreshServiceStatus(false);
   }
   /* 第 32 步（清单第 13 项）：离线横幅（网络断开 / 本地服务未运行），与空态/错误态共用 .state 组件 */
   function offlineBannerHtml() {
     if (navigator.onLine === false) {
       return stateBox({ kind: "offline", extra: "state-banner", title: "网络已断开", text: "页面只显示本机已缓存的内容；试听与未缓存的包内文件清单需恢复联网后使用，联网后会自动重试。", actions: '<button type="button" class="ghost small" data-offline-retry="1">重新检查</button>' });
+    }
+    if (SERVICE_PAIR_EXPIRED) {
+      return stateBox({ kind: "offline", extra: "state-banner", title: PAIR_EXPIRED_TEXT });
     }
     if (SERVICE_PROBED && SERVICE_OFFLINE) {
       return stateBox({ kind: "offline", extra: "state-banner", title: "本地服务未运行 · 离线模式", html: '当前只显示已缓存的内容，试听不可用。请在项目目录运行 <code>' + OFFLINE_SERVICE_CMD + '</code> 后刷新或重新检测。', actions: '<button type="button" class="primary-action small" data-offline-retry="1">重新检测</button><button type="button" class="ghost small" data-offline-service="1">服务状态</button>' });
@@ -1370,7 +1380,6 @@
     if (S.qmFilter.size && !S.qmPanelTab) S.qmPanelTab = "";
     S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.page = 1;
     qmRenderFilterChips();
-    syncArchiveNavigation("all");
     render();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -1394,7 +1403,6 @@
   function qmGotoOverlap() {
     if (isReadonlyView()) { notify("只读访问不提供重复 / 重叠分析", "info", 2200); return; }
     S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = "overlap";
-    syncArchiveNavigation("overlap");
     render();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -2968,8 +2976,10 @@
       S.intakeItems.push(item); added.push(item);
     });
     if (!added.length) { if (zips.length) notify("这些 zip 已经在队列里了", "info", 1800); return; }
-    if (S.analysis !== "intake") { S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = "intake"; syncArchiveNavigation("intake"); }
-    renderIntake();
+    if (S.analysis !== "intake") {
+      S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = "intake";
+      render();
+    } else renderIntake();
     for (var i = 0; i < added.length; i++) {
       await intakeAnalyze(added[i]);
       intakeRecheckAll();
@@ -3447,7 +3457,6 @@
     // 先退回全部铃声列表，否则 render() 会停留在当前面板，看起来像“点了没反应”。
     if (!(S.analysis || S.favoriteOnly || S.playlistOnly)) return false;
     S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = "";
-    syncArchiveNavigation("all");
     return true;
   }
   function renderNavigation(list) {
@@ -3696,7 +3705,6 @@
       var n = parseInt(row, 10);
       if (!isNaN(n) && n >= 0) S.fileFocusRow = n;
     }
-    syncArchiveNavigation("files");
     render();
     if (window.scrollTo) window.scrollTo({ top: 0, behavior: "smooth" });
     return true;
@@ -4262,10 +4270,7 @@
   /* 第 22 项：试听失败时探测是否因素材库目录不可用（服务端 409）；是则更新状态灯/横幅并提示去服务面板设置 */
   function playbackLibraryHint(f, meta){
     if (!window.fetch) return;
-    fetch(SERVICE_STATUS_BASE + "/__status", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("服务不可用或配对过期"); return r.json(); }).then(function (data) {
-      LOCAL_SERVICE_DATA = data; SERVICE_PROBED = true; SERVICE_OFFLINE = false;
-      applyServiceCaps(data); setLocalStatusFromData(data); updateOfflineBanner();
-      var box = $("service-panel"); if (box && !box.hidden) renderServicePanel();
+    return refreshServiceStatus(false, true).then(function (data) {
       if (!data || data.root_ok !== false) return;
       var msg = "素材库目录不可用：" + (data.root_error || "目录无效") + "，请点右上角「本地目录」服务状态设置素材库目录";
       updateNowPlaying(f, meta + " · " + msg);
@@ -4425,7 +4430,7 @@
     Array.prototype.forEach.call(panel.querySelectorAll("[data-fav-group-color]"),function(inp){inp.onchange=function(){setGroupColor(inp.getAttribute("data-fav-group-color"),inp.value);renderFavorites();};});
     Array.prototype.forEach.call(panel.querySelectorAll("[data-fav-rename]"),function(btn){btn.onclick=function(){S.favRenaming=btn.getAttribute("data-fav-rename");renderFavorites();var input=$("fav-rename-input");if(input){input.focus();input.select();}};});
     var favReset=panel.querySelector("[data-fav-reset]"); if(favReset) favReset.onclick=function(){S.favoriteGroup="all";S.favoriteTag="all";S.favoriteView="all";renderFavorites();};
-    var favBrowse=panel.querySelector("[data-fav-browse]"); if(favBrowse) favBrowse.onclick=function(){S.favoriteOnly=false;S.favoriteView="all";S.favoriteGroup="all";S.favoriteTag="all";S.analysis="";syncArchiveNavigation("all");render();};
+    var favBrowse=panel.querySelector("[data-fav-browse]"); if(favBrowse) favBrowse.onclick=function(){S.favoriteOnly=false;S.favoriteView="all";S.favoriteGroup="all";S.favoriteTag="all";S.analysis="";render();};
     var renameInput=$("fav-rename-input");
     function commitRename(oldName){
       var name=(renameInput && renameInput.value || "").trim();
@@ -4485,7 +4490,7 @@
     panel.hidden=false; $("overlap-panel").hidden=true; $("stats-panel").hidden=true; $("random-panel").hidden=true; var qp0=$("quality-panel"); if(qp0) qp0.hidden=true; var ip0=$("intake-panel"); if(ip0) ip0.hidden=true; var bp0=$("backup-panel"); if(bp0) bp0.hidden=true; var chp0=$("charts-panel"); if(chp0) chp0.hidden=true; $("cards").hidden=true; $("empty").hidden=true; $("pager").hidden=true; var axf=$("alpha-index"); if(axf) axf.hidden=true;
     panel.innerHTML='<div class="panel-head playlist-head"><div><span class="panel-kicker">PLAYBACK QUEUE</span><h3>播放队列 <span class="d-note">· '+S.playlist.length+' 条</span></h3></div>'+(S.playlist.length?'<button class="ghost small" id="queue-clear">清空队列</button>':'')+'</div>'+(S.playlist.length?'<div class="queue-intro">按加入顺序连续播放，播放结束后自动进入下一首。</div><div class="favorite-list queue-list">'+S.playlist.map(function(f,i){return '<div class="favorite-row queue-row"><span class="queue-index">'+String(i+1).padStart(2,'0')+'</span><div class="favorite-main"><b>'+esc(f.n||"未知文件")+'</b><span>'+esc([f.d,kindDisplay(f)].filter(Boolean).join(" · "))+'</span></div><button class="primary-action small" data-queue-play="'+i+'">播放</button><button class="ghost small" data-queue-remove="'+i+'">移除</button></div>';}).join('')+'</div>':stateBox({kind:"empty",title:"播放队列为空",text:"在文件浏览中点「队列」加入音频；队列会自动保存在本机浏览器，刷新不丢。",actions:'<button type="button" class="primary-action small" id="queue-empty-files">去文件浏览</button>'}));
     var clear=$('queue-clear'); if(clear) clear.onclick=function(){S.playlist=[];S.playlistIndex=-1;queueSave();renderPlaylist();};
-    var qEmptyFiles=$('queue-empty-files'); if(qEmptyFiles) qEmptyFiles.onclick=function(){S.favoriteOnly=false;S.playlistOnly=false;S.detailReturn="";S.analysis="files";if(!S.filePkg)S.pendingFilePkg=firstVisiblePkg()||"";syncArchiveNavigation("files");render();window.scrollTo({top:0,behavior:"smooth"});};
+    var qEmptyFiles=$('queue-empty-files'); if(qEmptyFiles) qEmptyFiles.onclick=function(){S.favoriteOnly=false;S.playlistOnly=false;S.detailReturn="";S.analysis="files";if(!S.filePkg)S.pendingFilePkg=firstVisiblePkg()||"";render();window.scrollTo({top:0,behavior:"smooth"});};
   }
   function removeFavorite(key){
     var list=getFavorites().filter(function(f){return f.key!==key;});
@@ -5150,7 +5155,7 @@
     });
     function goBrand(b) {
       clearFiltersQuiet();
-      S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.brand = b; S.pendingBrand = b; initFilters(); syncArchiveNavigation("all"); render(); window.scrollTo({ top: 0, behavior: "smooth" });
+      S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.brand = b; S.pendingBrand = b; initFilters(); render(); window.scrollTo({ top: 0, behavior: "smooth" });
     }
     Array.prototype.forEach.call(sp.querySelectorAll("[data-stat-brand]"), function (row) {
       row.addEventListener("click", function () { goBrand(row.getAttribute("data-stat-brand")); });
@@ -5158,7 +5163,7 @@
     });
     function goYear(y) {
       clearFiltersQuiet();
-      S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.yFrom = y; S.yTo = y; var a1 = $("y-from"), a2 = $("y-to"); if (a1) a1.value = y; if (a2) a2.value = y; syncArchiveNavigation("all"); render(); window.scrollTo({ top: 0, behavior: "smooth" });
+      S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.yFrom = y; S.yTo = y; var a1 = $("y-from"), a2 = $("y-to"); if (a1) a1.value = y; if (a2) a2.value = y; render(); window.scrollTo({ top: 0, behavior: "smooth" });
     }
     Array.prototype.forEach.call(sp.querySelectorAll("[data-stat-year]"), function (col) {
       if (col.classList.contains("is-empty")) return;
@@ -5167,7 +5172,7 @@
     });
     function goKind(k) {
       clearFiltersQuiet();
-      S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.kind = k; initFilters(); syncArchiveNavigation("all"); render(); window.scrollTo({ top: 0, behavior: "smooth" });
+      S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.kind = k; initFilters(); render(); window.scrollTo({ top: 0, behavior: "smooth" });
     }
     Array.prototype.forEach.call(sp.querySelectorAll("[data-stat-kind]"), function (el) {
       el.addEventListener("click", function (ev) { ev.preventDefault(); goKind(el.getAttribute("data-stat-kind")); });
@@ -5439,26 +5444,42 @@
     var formatText = (f.e||'—').toUpperCase()+(pm==='synth'?' · 合成播放':pm==='transcode'?' · 转码播放':'');
     return '<tr'+(f===S.fileHighlightObj?' class="file-row-hit"':'')+'><td><span class="file-subtag">'+esc(f.sp||f.p)+'</span></td><td class="file-path"><b>'+esc(f.n||'—')+'</b>'+(f.d?'<small>'+esc(f.d)+'</small>':'')+'</td><td><span class="format-tag '+(can?'format-playable':'format-other')+'">'+esc(formatText)+'</span></td><td class="num">'+fmtSize(f.s)+'</td><td class="file-qm-cell">'+qmSelectHtml(qmFileTarget(f), "qm-select-sm")+'</td><td class="file-actions">'+(can?'<button class="primary-action small" data-play="'+esc(f.p)+'" data-dir="'+esc(f.d||'')+'" data-name="'+esc(f.n||'')+'">播放</button> <button class="ghost small" data-queue-add="'+esc(JSON.stringify(f))+'">队列</button>':'<span class="unsupported" title="'+esc(unsupportedReason(f))+'">不可试听</span>')+' <button class="ghost small fav-toggle'+(isFavorite(f)?' on':'')+'" data-fav-toggle="'+esc(JSON.stringify(f))+'" aria-pressed="'+(isFavorite(f)?'true':'false')+'" title="加入或移出收藏">'+(isFavorite(f)?'★ 已收藏':'☆ 收藏')+'</button></td></tr>';
   }
+  function filePanelHeading(target) {
+    var name = target ? ' <span class="d-note">· ' + esc(target.name || S.filePkg) + '</span>' : '';
+    return '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span>' +
+      '<h3>文件浏览' + name + '</h3></div><div class="file-panel-actions">' +
+      '<button type="button" class="ghost small" id="file-back-list" title="返回铃声列表（保留当前筛选）">← 返回列表</button>' +
+      (S.detailReturn ? '<button type="button" class="ghost small" id="file-back-detail">返回详情</button>' : '') +
+      '</div></div>';
+  }
+  function bindFileBackButtons() {
+    var backDetail = $("file-back-detail");
+    if (backDetail) backDetail.onclick = function () {
+      var id = S.detailReturn;
+      S.analysis = "";
+      render();
+      if (id) openDrawer(id);
+    };
+    var backList = $("file-back-list");
+    if (backList) backList.onclick = function () {
+      S.analysis = "";
+      render();
+      window.scrollTo({top:0, behavior:"smooth"});
+    };
+  }
   function buildFilePanelShell(fp, target) {
     cancelFileQTimer();
     var baseRows = fileBaseRows();
     var exts = {}; baseRows.forEach(function (f) { if (f.e) exts[f.e] = 1; });
     var fileQmOpts = '<option value="">全部</option><option value="none"' + (S.fileQm === "none" ? " selected" : "") + '>未标记</option>' + QM_ORDER.map(function (m) { return '<option value="' + m + '"' + (S.fileQm === m ? " selected" : "") + '>' + esc(qmLabel(m)) + '</option>'; }).join("");
-    fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览 <span class="d-note">· '+esc(target.name||S.filePkg)+'</span></h3></div><div class="file-panel-actions"><button class="ghost small" id="file-back-list" title="返回铃声列表（保留当前筛选）">← 返回列表</button>' + (S.detailReturn ? '<button class="ghost small" id="file-back-detail">返回详情</button>' : '') + '</div></div>' +
+    fp.innerHTML = filePanelHeading(target) +
         '<div class="file-summary" id="file-summary"></div>' +
         '<div class="analysis-tools file-tools"><label><span>搜索范围</span><select id="file-scope"><option value="path"'+(S.fileScope==='name'?'':' selected')+'>文件名或目录</option><option value="name"'+(S.fileScope==='name'?' selected':'')+'>仅文件名</option></select></label><label class="tool-search"><span>⌕</span><input id="file-q" placeholder="'+(S.fileScope==='name'?'搜索文件名（仅文件名；多个词用空格分隔）':'搜索文件名或目录')+'" value="'+esc(S.fileQ)+'"></label><label><span>格式</span><select id="file-ext"><option value="">全部格式</option>' + Object.keys(exts).sort().map(function(e){return '<option value="'+esc(e)+'"'+(S.fileExt===e?' selected':'')+'>'+esc(e.toUpperCase())+'</option>';}).join('') + '</select></label>' +
         '<label><span>质量标记</span><select id="file-qm">' + fileQmOpts + '</select></label>' +
         '<label><span>大小范围</span><div class="size-range"><input id="file-min" type="number" placeholder="最小字节" value="'+(S.fileMin===null?'':S.fileMin)+'"><b>—</b><input id="file-max" type="number" placeholder="最大字节" value="'+(S.fileMax===null?'':S.fileMax)+'"></div></label></div>' +
         '<div id="file-results"></div>';
     fp.setAttribute("data-file-pkg", S.filePkg);
-    var backDetail = $("file-back-detail"); if (backDetail) backDetail.onclick = function () {
-      var id = S.detailReturn; S.detailReturn = ""; cancelFileQTimer();
-      restoreFilePrev(); S.analysis = ""; S.fileHighlightObj = null; S.fileFocusRow = null; render(); if (id) openDrawer(id);
-    };
-    var backList = $("file-back-list"); if (backList) backList.onclick = function () {
-      cancelFileQTimer(); restoreFilePrev(); S.analysis = ""; S.detailReturn = "";
-      S.fileHighlightObj = null; S.fileFocusRow = null; syncArchiveNavigation("all"); render(); window.scrollTo({top:0,behavior:"smooth"});
-    };
+    bindFileBackButtons();
     $("file-scope").onchange = function () {
       cancelFileQTimer(); S.fileScope = this.value === "name" ? "name" : "path"; S.filePage = 1; S.fileFocusRow = null; S.fileHighlightObj = null;
       syncFileQPlaceholder(); refreshFileResults();
@@ -5521,10 +5542,6 @@
   function renderAnalysis() {
     var fp = $("file-panel"), op = $("overlap-panel"), sp = $("stats-panel"), rp = $("random-panel"), qp = $("quality-panel"), ipn = $("intake-panel"), cp = $("charts-panel");
     fp.hidden = S.analysis !== "files"; op.hidden = S.analysis !== "overlap"; if (sp) sp.hidden = S.analysis !== "stats"; if (rp) rp.hidden = S.analysis !== "random"; if (qp) qp.hidden = S.analysis !== "quality"; if (ipn) ipn.hidden = S.analysis !== "intake"; if (cp) cp.hidden = S.analysis !== "charts"; var bkp = $("backup-panel"); if (bkp) bkp.hidden = S.analysis !== "backup";
-    if (S.analysis !== "files") {
-      cancelFileQTimer();
-      clearFilePanelStamp(fp);
-    }
     if (S.analysis === "intake") { renderIntake(); return; }
     if (S.analysis === "backup") { renderBackup(); return; }
     if (S.analysis === "stats") { renderStats(); return; }
@@ -5541,7 +5558,8 @@
         var fileBox = fileOffline
           ? stateBox({kind:"offline",title:"该包文件清单未缓存 · 离线",text:"当前处于离线状态，这个包的文件清单尚未缓存到本机。恢复联网后会自动重新加载；也可以点击下方按钮重试。",actions:'<button type="button" class="primary-action small" id="file-retry">联网后重新加载</button>'})
           : stateBox({kind:"error",title:"文件清单加载失败",text:"可能是本地服务未启动或网络波动，请稍后重试。",actions:'<button type="button" class="primary-action small" id="file-retry">重新加载</button>'});
-        fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + fileBox;
+        fp.innerHTML = filePanelHeading() + fileBox;
+        bindFileBackButtons();
         var retryBtn = $("file-retry");
         if (retryBtn) retryBtn.onclick = function () {
           if (navigator.onLine === false) { notify("当前仍处于离线状态，请恢复联网后再试。", "info", 2200); return; }
@@ -5549,9 +5567,17 @@
         };
         return;
       }
-      if (needPkg && !FILE_BY_PKG[needPkg]) { fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + stateBox({kind:"loading",title:"正在加载文件清单…",text:"该包的文件索引按需读取，请稍候。"}); filesFor(needPkg, function(){ renderAnalysis(); }); return; }
+      if (needPkg && !FILE_BY_PKG[needPkg]) {
+        fp.innerHTML = filePanelHeading() + stateBox({kind:"loading", title:"正在加载文件清单…", text:"该包的文件索引按需读取，请稍候。"});
+        bindFileBackButtons();
+        var requestedId = S.filePkg;
+        filesFor(needPkg, function () {
+          if (S.analysis === "files" && S.filePkg === requestedId) renderAnalysis();
+        });
+        return;
+      }
       var target = (S.filePkg && (PKG[S.filePkg] || SUB[S.filePkg])) || null;
-      if (!target) { fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + stateBox({kind:"empty",title:"还没有选择要浏览的包",text:"请从包详情中点「打开文件浏览」，或在主列表先筛选出目标包后再进入文件浏览。",actions:'<button type="button" class="primary-action small" id="file-empty-pick">打开第一个可见包</button><button type="button" class="ghost small" id="file-empty-back">返回列表</button>'}); var fpPick=$("file-empty-pick"); if(fpPick) fpPick.onclick=function(){var id=firstVisiblePkg(); if(id){S.pendingFilePkg=id; S.filePkg=""; renderAnalysis();} else notify("当前列表没有可浏览的包，请先放宽筛选","info",2200);}; var fpBack=$("file-empty-back"); if(fpBack) fpBack.onclick=function(){S.analysis="";syncArchiveNavigation("all");render();}; return; }
+      if (!target) { fp.innerHTML = '<div class="panel-head file-panel-head"><div><span class="panel-kicker">FILE WORKSPACE</span><h3>文件浏览</h3></div></div>' + stateBox({kind:"empty",title:"还没有选择要浏览的包",text:"请从包详情中点「打开文件浏览」，或在主列表先筛选出目标包后再进入文件浏览。",actions:'<button type="button" class="primary-action small" id="file-empty-pick">打开第一个可见包</button><button type="button" class="ghost small" id="file-empty-back">返回列表</button>'}); var fpPick=$("file-empty-pick"); if(fpPick) fpPick.onclick=function(){var id=firstVisiblePkg(); if(id){S.pendingFilePkg=id; S.filePkg=""; renderAnalysis();} else notify("当前列表没有可浏览的包，请先放宽筛选","info",2200);}; var fpBack=$("file-empty-back"); if(fpBack) fpBack.onclick=function(){S.analysis="";render();}; return; }
       if (!(filePanelStamp(fp) === S.filePkg && $("file-results") && $("file-q"))) {
         buildFilePanelShell(fp, target);
       }
@@ -5602,6 +5628,16 @@
   }
 
   function render() {
+    // 底栏、抽屉和快捷入口都由最终视图决定选中项，不依赖点击或屏幕旋转。
+    syncArchiveNavigation();
+    // 收藏、队列也复用文件面板，并会提前返回。先还原临时命中视图，避免把筛选带到下次浏览。
+    if (S.analysis !== "files") {
+      cancelFileQTimer();
+      restoreFilePrev();
+      S.detailReturn = "";
+      S.fileHighlightObj = S.fileFocusRow = null;
+      clearFilePanelStamp($("file-panel"));
+    }
     syncFileHitExportUi();
     if (S.favoriteOnly) { renderFavorites(); return; }
     if (S.playlistOnly) { renderPlaylist(); return; }
@@ -5790,7 +5826,8 @@
       if (p.special || p.dup_group || p.overlaps || p.split) {
         d += '<div class="d-sec"><h4>标记</h4><dl class="d-kv">' +
           (p.special ? "<dt>特殊包</dt><dd>是（特类/非主流机型）</dd>" : "") +
-          (p.dup_group ? "<dt>近重复组</dt><dd>" + esc(p.dup_group) + (p.dup_primary ? " · 组内代表包" : "") + ' <button type="button" class="ghost small dup-jump-btn" data-goto-overlap="1" title="关闭详情并打开重复 / 重叠分析">在重复与重叠中查看</button>' + "</dd>" : "") +
+          (p.dup_group ? "<dt>近重复组</dt><dd>" + esc(p.dup_group) + (p.dup_primary ? " · 组内代表包" : "") +
+            (isReadonlyView() ? "" : ' <button type="button" class="ghost small dup-jump-btn" data-goto-overlap="1" title="关闭详情并打开重复 / 重叠分析">在重复与重叠中查看</button>') + "</dd>" : "") +
           (p.overlaps ? "<dt>重叠</dt><dd>与 " + p.overlaps + " 个包存在音频重叠</dd>" : "") +
           (p.split ? "<dt>子包</dt><dd>已拆出 " + p.subpackage_count + " 个子包" + (p.supplement_split ? "（补充拆包 v2）" : "（旧规则）") + "</dd>" : "") +
           (p.entry ? "<dt>文件时间</dt><dd>" + esc(p.entry) + "</dd>" : "") +
@@ -5827,6 +5864,13 @@
     drawer.setAttribute("aria-hidden", "false");
     document.body.style.overflow = "hidden";
     bodyEl.scrollTop = 0;
+  }
+  function openDrawerFiles(fileTargetId, drawerId) {
+    if (!fileHitTarget(fileTargetId)) return;
+    if (!S.fileSearch || !S.fileQ) { S.fileQ = ""; S.fileScope = "path"; }
+    S.detailReturn = drawerId || fileTargetId;
+    render();
+    closeDrawer();
   }
   function closeDrawer() {
     var dr = $("drawer"), mk = $("drawer-mask");
@@ -6246,8 +6290,10 @@
     };
   }
 
-  function syncArchiveNavigation(action, opts) {
-    var instant = !!(opts && opts.instant) || NAV_ACTIVE_ACTION === null;
+  function syncArchiveNavigation() {
+    var action = S.favoriteOnly ? "favorites" : (S.playlistOnly ? "playlist" : (S.analysis || "all"));
+    if (action === NAV_ACTIVE_ACTION) return;
+    var instant = NAV_ACTIVE_ACTION === null;
     var groups = document.querySelectorAll(".archive-nav, .mobile-bottom-nav");
     Array.prototype.forEach.call(groups, function (group) {
       Array.prototype.forEach.call(group.querySelectorAll("[data-nav-action]"), function (x) {
@@ -6590,7 +6636,10 @@
       notify("只读访问不提供该本地工具", "info", 2200);
       return;
     }
-    if (action === "all") { S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.page = 1; }
+    if (action === "all") {
+      if (S.analysis !== "files" || !S.filePrev) S.page = 1;
+      S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false;
+    }
     if (action === "favorites") { S.analysis = ""; S.playlistOnly = false; S.favoriteOnly = true; S.page = 1; }
     if (action === "playlist") { S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = true; S.page = 1; }
     if (action === "files") { S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = S.analysis === "files" ? "" : "files"; if (S.analysis === "files" && !S.filePkg) { S.pendingFilePkg = firstVisiblePkg() || ""; } }
@@ -6601,8 +6650,6 @@
     if (action === "charts") { S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = S.analysis === "charts" ? "" : "charts"; }
     if (action === "intake") { S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = S.analysis === "intake" ? "" : "intake"; if (S.analysis === "intake") intakeLoadHistory(); }
     if (action === "backup") { S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = S.analysis === "backup" ? "" : "backup"; if (S.analysis !== "backup") BK_PENDING = null; }
-    var active = S.favoriteOnly ? "favorites" : (S.playlistOnly ? "playlist" : (S.analysis || "all"));
-    syncArchiveNavigation(active);
     render();
     if (action === "random" && S.analysis === "random") {
       // 用户点击「随机发现」本身就是一次手势，可以直接抽一首并试听
@@ -6816,14 +6863,9 @@
   }
   function closeSearchSuggestions() { var box = $("search-suggestions"), input = $("q"); if (box) box.hidden = true; if (input) { input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); } SEARCH_SUGGEST.rows = []; SEARCH_SUGGEST.active = -1; SEARCH_SUGGEST.q = ""; }
   function initEvents() {
-    window.addEventListener("resize", debounce(function () {
-      var active = S.favoriteOnly ? "favorites" : (S.playlistOnly ? "playlist" : (S.analysis || "all"));
-      if (active !== NAV_ACTIVE_ACTION) syncArchiveNavigation(active, { instant: true });
-    }, 60));
     bindArchiveNavigation(document.querySelector(".archive-nav"));
     bindArchiveNavigation(document.querySelector(".mobile-bottom-nav"));
     Array.prototype.forEach.call(document.querySelectorAll(".nav-icon, .mobile-nav-icon"), function (el) { el.setAttribute("aria-hidden", "true"); });
-    syncArchiveNavigation(S.favoriteOnly ? "favorites" : (S.playlistOnly ? "playlist" : (S.analysis || "all")));
     var searchInput = $("q");
     searchInput.addEventListener("input", function (e) {
       if (SEARCH_Q_COMPOSING || e.isComposing) return;   // 中文输入法合成期间不提前搜索
@@ -6856,7 +6898,7 @@
     document.addEventListener("click", function(e){if(!e.target.closest(".search-wrap"))closeSearchSuggestions();});
     $("file-view").addEventListener("click", function(){ S.favoriteOnly=false; S.playlistOnly=false; S.detailReturn=""; S.analysis = S.analysis === "files" ? "" : "files"; if (S.analysis === "files" && !S.filePkg) S.pendingFilePkg = firstVisiblePkg() || ""; render(); });
     $("overlap-view").addEventListener("click", function(){ if (isReadonlyView()) { notify("只读访问不提供重复 / 重叠分析", "info", 2200); return; } S.favoriteOnly=false; S.playlistOnly=false; S.analysis = S.analysis === "overlap" ? "" : "overlap"; render(); });
-    var backupViewBtn = $("backup-view"); if (backupViewBtn) backupViewBtn.addEventListener("click", function(){ if (isReadonlyView()) { notify("只读访问不提供备份与恢复", "info", 2200); return; } S.favoriteOnly=false; S.playlistOnly=false; S.detailReturn=""; S.analysis = S.analysis === "backup" ? "" : "backup"; if (S.analysis !== "backup") BK_PENDING = null; syncArchiveNavigation(S.analysis || "all"); render(); });
+    var backupViewBtn = $("backup-view"); if (backupViewBtn) backupViewBtn.addEventListener("click", function(){ if (isReadonlyView()) { notify("只读访问不提供备份与恢复", "info", 2200); return; } S.favoriteOnly=false; S.playlistOnly=false; S.detailReturn=""; S.analysis = S.analysis === "backup" ? "" : "backup"; if (S.analysis !== "backup") BK_PENDING = null; render(); });
     $("favorites-view").addEventListener("click", function(){ S.analysis=""; S.playlistOnly=false; S.favoriteOnly=!S.favoriteOnly; render(); });
     $("favorites-export-json").addEventListener("click", exportFavoritesJson);
     $("favorites-export-csv").addEventListener("click", exportFavoritesCsv);
@@ -6866,7 +6908,7 @@
     function openIntakeView() {
       if (isReadonlyView()) { notify("只读访问不提供本地入库工具", "info", 2200); return; }
       S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = "intake";
-      intakeLoadHistory(); syncArchiveNavigation("intake"); render();
+      intakeLoadHistory(); render();
       var ipn = $("intake-panel"); if (ipn && ipn.scrollIntoView) { try { ipn.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) {} }
     }
     var heroIntake = $("hero-intake"); if (heroIntake) heroIntake.addEventListener("click", openIntakeView);
@@ -6874,7 +6916,7 @@
     var heroRandom = $("hero-random");
     if (heroRandom) heroRandom.addEventListener("click", function () {
       S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = "random";
-      syncArchiveNavigation("random"); render(); randomPickAndPlay();
+      render(); randomPickAndPlay();
       var rpnl = $("random-panel"); if (rpnl && rpnl.scrollIntoView) { try { rpnl.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) {} }
     });
     var randomPanel = $("random-panel");
@@ -7092,7 +7134,7 @@
       e.preventDefault();
       // 只读访问（局域网 / 手机 / 离线 file://）不提供本机入库向导，拖入文件也不得绕过导航守卫。
       if (isReadonlyView()) { notify("只读访问不提供本地入库工具", "info", 2200); return; }
-      if (S.analysis !== "intake") { S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = "intake"; syncArchiveNavigation("intake"); render(); }
+      if (S.analysis !== "intake") { S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = ""; S.analysis = "intake"; render(); }
       intakeAddFiles(e.dataTransfer.files);
     });
 
@@ -7141,7 +7183,7 @@
       // 在统计看板/文件浏览/收藏等视图里确定品牌时，先退回列表，否则 render() 会停在当前面板不刷新
       S.analysis = ""; S.favoriteOnly = false; S.playlistOnly = false; S.detailReturn = "";
       S.brand = S.pendingBrand; S.page = 1; S.alpha = "";
-      initFilters(); syncArchiveNavigation("all"); render();
+      initFilters(); render();
       if (wasPanel) window.scrollTo({ top: 0, behavior: "smooth" });
       var info = $("result-info"); if (info) { info.classList.add("flash-feedback"); setTimeout(function(){ info.classList.remove("flash-feedback"); }, 900); }
     });
@@ -7171,7 +7213,7 @@
     });
     $("cards").addEventListener("focusin", function(e){ var card=e.target.closest(".card"); if(card){ S.selectedIndex=Array.prototype.indexOf.call($("cards").querySelectorAll(".card"),card); } });
     $("breadcrumbs").addEventListener("click", function(e){ if(e.target.closest("[data-crumb]")){S.view="all";S.brand="";S.alpha="";S.page=1;initFilters();render();} });
-    $("queue-mask").addEventListener("click", closeQueueDrawer); $("queue-drawer-close").addEventListener("click", closeQueueDrawer); $("queue-drawer").addEventListener("click", function(e){var p=e.target.closest("[data-drawer-queue-play]");if(p){S.playlistIndex=parseInt(p.getAttribute("data-drawer-queue-play"),10)-1;playNext();closeQueueDrawer();return;}var r=e.target.closest("[data-drawer-queue-remove]");if(r){queueRemoveAt(parseInt(r.getAttribute("data-drawer-queue-remove"),10));renderQueueDrawer();notify("已移除队列项","success",1400);return;}if(e.target.closest("#drawer-queue-clear")){S.playlist=[];S.playlistIndex=-1;queueSave();renderQueueDrawer();notify("已清空播放队列","success",1600);return;}if(e.target.closest("[data-queue-browse]")){closeQueueDrawer();S.favoriteOnly=false;S.playlistOnly=false;S.detailReturn="";S.analysis="files";if(!S.filePkg)S.pendingFilePkg=firstVisiblePkg()||"";syncArchiveNavigation("files");render();window.scrollTo({top:0,behavior:"smooth"});}});
+    $("queue-mask").addEventListener("click", closeQueueDrawer); $("queue-drawer-close").addEventListener("click", closeQueueDrawer); $("queue-drawer").addEventListener("click", function(e){var p=e.target.closest("[data-drawer-queue-play]");if(p){S.playlistIndex=parseInt(p.getAttribute("data-drawer-queue-play"),10)-1;playNext();closeQueueDrawer();return;}var r=e.target.closest("[data-drawer-queue-remove]");if(r){queueRemoveAt(parseInt(r.getAttribute("data-drawer-queue-remove"),10));renderQueueDrawer();notify("已移除队列项","success",1400);return;}if(e.target.closest("#drawer-queue-clear")){S.playlist=[];S.playlistIndex=-1;queueSave();renderQueueDrawer();notify("已清空播放队列","success",1600);return;}if(e.target.closest("[data-queue-browse]")){closeQueueDrawer();S.favoriteOnly=false;S.playlistOnly=false;S.detailReturn="";S.analysis="files";if(!S.filePkg)S.pendingFilePkg=firstVisiblePkg()||"";render();window.scrollTo({top:0,behavior:"smooth"});}});
     $("cards").addEventListener("keydown", function (e) {
       // 仅当卡片本身获得焦点时响应 Enter / 空格；卡片内的按钮、下拉框使用原生键盘激活。
       var target = e.target;
@@ -7209,13 +7251,9 @@
         var pp = e.target.closest("[data-play-package]");
         if (pp) { e.preventDefault(); e.stopPropagation(); playPackage(pp.getAttribute("data-play-package")); return; }
         var fb = e.target.closest("[data-files]");
-        if (fb) { var fileTargetId = fb.getAttribute("data-files"); var drawerId = drawer.getAttribute("data-id") || fileTargetId;
-          if (S.fileSearch && String(S.q || "").trim()) { fileHitTarget(fileTargetId); S.detailReturn = drawerId; }
-          else { if (S.analysis !== "files") S.filePrev = { filePkg: S.filePkg, fileQ: S.fileQ, fileScope: S.fileScope, filePage: S.filePage, fileExt: S.fileExt, fileQm: S.fileQm, fileMin: S.fileMin, fileMax: S.fileMax };
-            S.analysis = "files"; S.filePkg = fileTargetId; S.detailReturn = drawerId; S.fileQ = ""; S.fileScope = "path"; S.fileExt = ""; S.fileQm = ""; S.fileMin = null; S.fileMax = null; S.filePage = 1; S.fileFocusRow = null; S.fileHighlightObj = null; var fpd = $("file-panel"); if (fpd && fpd.removeAttribute) fpd.removeAttribute("data-file-pkg"); }
-          render(); closeDrawer(); return; }
+        if (fb) { openDrawerFiles(fb.getAttribute("data-files"), drawer.getAttribute("data-id")); return; }
         var gj = e.target.closest("[data-goto-overlap]");
-        if (gj) { e.preventDefault(); closeDrawer(); qmGotoOverlap(); return; }
+        if (gj) { e.preventDefault(); if (!isReadonlyView()) closeDrawer(); qmGotoOverlap(); return; }
         var a = e.target.closest("[data-open]");
         if (!a) return;
         e.preventDefault();
@@ -7384,7 +7422,7 @@
     playFile = capturePlay;
     notify = captureNotice;
     module.exports = {
-      S, FILE_BY_PKG, filtered, readHash, writeHash, flushHash,
+      S, FILE_BY_PKG, filtered, readHash, writeHash, flushHash, openDrawerFiles,
       filesFor, retryFailedParts, setFilePart(pid, rows) { window.CATALOG_FILES = {[pid]: rows}; },
       getFilteredFiles, renderAnalysis, ensurePlayerControls, playPackage, exportCurrent, exportMarkdown, servicePost, audioUrl,
       csvCell, mergePlanCsv, intakeManifestCsv, exportFavoritesCsv, qmExportCsv,
@@ -7394,7 +7432,8 @@
       pageWindow, fileSearchPageHold,
       nameSearchLoad, nameSearchRetry, nameSearchResult: nameSearchCompute, nameIndexNormalize,
       nameSearchStatus() { return { loaded: !!NAME_INDEX, error: NAME_INDEX_ERROR, loadMs: NAME_INDEX_MS, hits: NAME_HITS }; },
-      isReadonlyView, handleArchiveNavigation, intakeAddFiles,
+      isReadonlyView, handleArchiveNavigation, intakeAddFiles, openDrawer, qmGotoOverlap,
+      probeLocalService, waitForService, playbackLibraryHint,
       backupParse, backupMerge, backupReplace, bindBackupPanel,
       intakeBuildManifest, intakeCommandsPs1, setService(data) { LOCAL_SERVICE_DATA = data; },
       setBackup(parsed) { BK_PENDING = {parsed}; }

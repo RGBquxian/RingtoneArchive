@@ -73,7 +73,10 @@ async function asset(name) {
     const request = COVER.test(name) ? new Request(key, {redirect: "error", mode: "same-origin"})
                                     : checkedRequest(name);
     const response = await fetch(request);
-    if (cache && response.status === 200 && response.type !== "opaque") {
+    // Cache Storage 不会自动执行 HTTP 的 no-store，不能留存配对后取得的私有数据。
+    const noStore = (response.headers.get("Cache-Control") || "").split(",")
+      .some(value => value.trim().toLowerCase() === "no-store");
+    if (cache && !noStore && response.status === 200 && response.type !== "opaque") {
       try {
         await cache.put(key, response.clone());
         if (SHARD.test(name)) await prune(cache);

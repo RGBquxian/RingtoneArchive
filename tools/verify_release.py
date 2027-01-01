@@ -79,10 +79,9 @@ def _file_info(path):
 
 def _load_manifest(path):
     path = Path(path)
-    if not path.is_file() or path.is_symlink():
-        raise ValueError("缺少 release-manifest.json")
+    raw = manifest_tool.read_regular(path)
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest = json.loads(raw.decode("utf-8"))
     except ValueError as exc:
         raise ValueError("release-manifest.json 不是有效 JSON") from exc
     if not isinstance(manifest, dict):
@@ -101,6 +100,8 @@ def _load_manifest(path):
         if (not isinstance(size, int) or isinstance(size, bool) or size <= 0
                 or not isinstance(digest, str) or not SHA256_TEXT.fullmatch(digest)):
             raise ValueError("清单条目无效：" + str(item.get("name")))
+    if raw != manifest_tool.manifest_bytes(manifest):
+        raise ValueError("release-manifest.json 与标准清单的字节不一致")
     return manifest, version, files
 
 
@@ -129,6 +130,8 @@ def _read_onedir(onedir):
             if path.is_symlink() or not path.is_file():
                 raise ValueError("onedir 含链接或非常规文件：" + relative)
             files[relative] = path
+    if files:
+        guard.require_app_payload({name: path.stat().st_size for name, path in files.items()})
     return files
 
 
@@ -137,18 +140,10 @@ def verify_dist(directory, *, check_notes=True, require_onedir=False):
     manifest, version, files = _load_manifest(directory / "release-manifest.json")
     summary = {"ok": True, "mode": "local", "version": version, "files": [], "onedir": "未验"}
     for item in files:
-        path = directory / item["name"]
-        size, digest = _file_info(path)
-        if size != item["bytes"] or digest != item["sha256"]:
+        actual = manifest_tool.describe(directory / item["name"])
+        if actual != item:
             raise ValueError("成品与清单不一致：" + item["name"])
-        checksum = directory / (item["name"] + ".sha256")
-        if checksum.is_symlink() or not checksum.is_file():
-            raise ValueError("缺少或链接校验文件：" + checksum.name)
-        expected_line = "%s  %s" % (digest, item["name"])
-        expected_checksum = (expected_line + "\r\n").encode("utf-8")
-        if checksum.read_bytes() != expected_checksum:
-            raise ValueError("校验文件与成品不一致：" + checksum.name)
-        summary["files"].append({"name": item["name"], "bytes": size, "sha256": digest})
+        summary["files"].append(actual)
 
     zip_name = files[1]["name"]
     top = "RingtoneArchive-v%s-win64" % version
@@ -166,25 +161,14 @@ def verify_dist(directory, *, check_notes=True, require_onedir=False):
             raise ValueError("ZIP 为空")
         if (top + "/" + portable.SUMS_NAME) not in file_members:
             raise ValueError("ZIP 缺少 SHA256SUMS.txt")
-        if onedir_files:
-            expected_app = set(onedir_files)
-        else:
-            expected_app = set()
-            for member in file_members:
-                relative = member[len(top) + 1:] if member.startswith(top + "/") else member
-                if relative in extras or relative == portable.SUMS_NAME:
-                    continue
-                expected_app.add(relative)
-        # 复用构建期的发布准入：白名单、重复/链接/越界、SUMS 全量流式复算。
-        guard.check_archive(str(zip_path), top, expected_app, extras)
-        payload = set()
-        for member in file_members:
-            if not member.startswith(top + "/"):
-                continue
-            relative = member[len(top) + 1:]
-            if relative in extras or relative == portable.SUMS_NAME:
-                continue
-            payload.add(relative)
+        prefix = top + "/"
+        sizes = {info.filename[len(prefix):]: info.file_size for info in infos
+                 if not info.is_dir() and info.filename.startswith(prefix)
+                 and info.filename[len(prefix):] not in extras}
+        guard.require_app_payload(sizes)
+        payload = set(sizes)
+        # 独立校验 ZIP；下面另做与目录版的双向比对。
+        guard.check_archive(str(zip_path), top, payload, extras)
         if onedir_files:
             if payload != set(onedir_files):
                 missing = sorted(set(onedir_files) - payload)[:3]
@@ -208,8 +192,7 @@ def verify_dist(directory, *, check_notes=True, require_onedir=False):
 
     if check_notes:
         notes = directory / "release-notes.md"
-        if (not notes.is_file() or notes.is_symlink()
-                or notes.read_bytes() != manifest_tool.render(manifest).encode("utf-8")):
+        if manifest_tool.read_regular(notes) != manifest_tool.render(manifest).encode("utf-8"):
             raise ValueError("release-notes.md 与清单不一致")
     return summary
 
@@ -263,8 +246,7 @@ def verify_online(release, manifest, *, pages_html=None, assets=None):
         name = item["name"]
         expected_sha = item["sha256"]
         expected_bytes = item["bytes"]
-        expected_text = "%s  %s" % (expected_sha, name)
-        expected_checksum = (expected_text + "\r\n").encode("utf-8")
+        expected_checksum = manifest_tool.checksum_bytes(item)
         asset = asset_map.get(name)
         if asset is None:
             issues.append("Release 缺少附件：" + name)

@@ -1,8 +1,10 @@
 """本机管理凭据与局域网浏览会话分离。仅使用标准库。"""
 import hmac
+import ipaddress
 import json
 import os
 import secrets
+import socket
 import tempfile
 import threading
 import time
@@ -11,6 +13,49 @@ from http.cookies import SimpleCookie, CookieError
 LOOPBACK = ("127.0.0.1", "localhost", "[::1]")
 SESSION_SECONDS = 8 * 3600
 PAIR_SECONDS = 600
+
+
+# IPv4Address.is_private 还包含测试、文档等网段，不能当作家庭/办公局域网判断。
+_LAN_NETWORKS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+_BENCHMARK = ipaddress.IPv4Network("198.18.0.0/15")
+
+
+def select_lan_ip(candidates):
+    """同优先级保留路由顺序，常规内网地址优先于其他可路由单播地址。"""
+    fallback = None
+    for value in candidates:
+        try:
+            ip = ipaddress.IPv4Address(value)
+        except ValueError:
+            continue
+        if (ip in _BENCHMARK or ip.is_link_local or ip.is_loopback or ip.is_unspecified
+                or ip.is_multicast or ip.is_reserved):
+            continue
+        if any(ip in network for network in _LAN_NETWORKS):
+            return str(ip)
+        if ip.is_global and fallback is None:
+            fallback = str(ip)
+    if fallback:
+        return fallback
+    raise OSError("没有可用的局域网 IPv4 地址，请检查 Wi-Fi 或通过 serve_catalog.py --host 手动指定网卡地址。")
+
+
+def lan_ip():
+    candidates = []
+    try:
+        # UDP connect 只查询路由。虚拟网卡占用默认路由时仍需检查其余接口。
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(0.2)
+            sock.connect(("10.255.255.255", 1))
+            candidates.append(sock.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        records = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_DGRAM)
+        candidates.extend(address[0] for *_, address in records)
+    except OSError:
+        pass
+    return select_lan_ip(candidates)
 
 
 def _user_sid():

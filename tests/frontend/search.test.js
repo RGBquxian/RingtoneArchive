@@ -3,7 +3,79 @@
 const assert = require('node:assert/strict');
 const load = require('./harness');
 
+const previousFiles = {filePkg: 'p0026-s01', fileQ: 'old', fileScope: 'path', filePage: 3,
+  fileExt: 'mp3', fileQm: 'keep', fileMin: 100, fileMax: 900};
+
+function pendingFileView(online = true) {
+  const scripts = [];
+  const t = load('', {navigator: {onLine: online}, onScript: script => scripts.push(script)});
+  Object.assign(t.S, previousFiles, {page: 3, pageSize: 1});
+  assert.equal(t.fileHitTarget('b', 'alarm'), true);
+  Object.assign(t.S, {detailReturn: 'b', fileFocusRow: 2});
+  t.renderAnalysis();
+  assert.equal(scripts.length, 1);
+  return {t, script: scripts[0]};
+}
+
+function assertRestored(t) {
+  assert.equal(t.S.filePrev, null);
+  for (const [key, expected] of Object.entries(previousFiles)) assert.equal(t.S[key], expected, key);
+  assert.equal(t.S.fileFocusRow, null);
+  assert.equal(t.S.detailReturn, '');
+}
+
 module.exports = {
+  'file exit: bottom navigation restores a pending search even when the script finishes late'() {
+    const {t, script} = pendingFileView();
+    t.handleArchiveNavigation('files');
+    assertRestored(t);
+    assert.equal(t.S.page, 3);
+    t.setFilePart('b', []);
+    script.onload();
+    assert.equal(t.S.analysis, '');
+    assertRestored(t);
+  },
+  'file exit: switching to the list from a failed shard restores the original filters'() {
+    const {t, script} = pendingFileView();
+    script.onerror();
+    t.handleArchiveNavigation('all');
+    assertRestored(t);
+    assert.equal(t.S.page, 3);
+  },
+  'file exit: both failed and offline states keep retry, list and detail actions'() {
+    for (const online of [true, false]) {
+      const {t, script} = pendingFileView(online);
+      assert.match(t.element('file-panel').innerHTML, /正在加载文件清单/);
+      script.onerror();
+      const html = t.element('file-panel').innerHTML;
+      assert.match(html, /id="file-retry"/);
+      assert.match(html, /id="file-back-list"/);
+      assert.match(html, /id="file-back-detail"/);
+      t.element('file-back-list').onclick();
+      assertRestored(t);
+      assert.equal(t.S.analysis, '');
+    }
+  },
+  'file exit: switching to the queue while loading does not get overwritten by a late failure'() {
+    const {t, script} = pendingFileView();
+    t.handleArchiveNavigation('playlist');
+    const panel = t.element('file-panel');
+    const html = panel.innerHTML;
+    script.onerror();
+    assertRestored(t);
+    assert.equal(t.S.playlistOnly, true);
+    assert.equal(panel.hidden, false);
+    assert.equal(panel.innerHTML, html);
+  },
+  'file exit: leaving a loaded result restores the last file browser page and scope'() {
+    const t = load();
+    Object.assign(t.S, previousFiles);
+    t.fileHitTarget('p0026', '00001');
+    t.renderAnalysis();
+    assert.match(t.element('file-panel').innerHTML, /id="file-results"/);
+    t.handleArchiveNavigation('files');
+    assertRestored(t);
+  },
   'search: year ranges, quoted fields and combined filters'() {
     const t = load();
     function ids(q) {

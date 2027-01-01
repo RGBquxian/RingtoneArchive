@@ -24,6 +24,7 @@
 卸载时执行 `autostart off` 即可恢复干净。
 """
 import argparse
+import ipaddress
 import json
 import os
 import socket
@@ -115,21 +116,21 @@ def local_url(port=None):
 
 
 def lan_ip():
-    """取本机局域网 IP；不实际发包。"""
+    import catalog_access
+    return catalog_access.lan_ip()
+
+
+def lan_status(state):
+    """用于通知、托盘和日志。绝不取配对地址，也不拼接未验证的 URL。"""
+    label = "局域网模式已开启"
+    port = state.get("port")
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.settimeout(0.2)
-        sock.connect(("10.255.255.255", 1))
-        ip = sock.getsockname()[0]
-        sock.close()
-        if ip and not ip.startswith("127."):
-            return ip
-    except OSError:
-        pass
-    try:
-        return socket.gethostbyname(socket.gethostname())
-    except OSError:
-        return "127.0.0.1"
+        host = ipaddress.IPv4Address(state.get("host", ""))
+    except ValueError:
+        return label
+    if type(port) is not int or not 0 < port <= 65535:
+        return label
+    return f"{label} · {host}:{port}"
 
 
 def lan_url(port=None):
@@ -305,10 +306,10 @@ def start(lan=False):
                 print("端口 %d 已被其他程序占用，已自动改用端口 %d。" % (PORT, port))
             print("本地目录服务已启动（PID %d）：%s" % (proc.pid, local_url(port)))
             if lan and state["mode"] != "lan":
-                print("局域网监听失败，原本机服务仍可用。")
+                print("局域网监听失败，原本机服务仍可用。请检查 Wi-Fi，或通过 serve_catalog.py --host 手动指定网卡地址。")
                 return 1
             if lan:
-                print("局域网模式已开启，手机一次性访问地址 %s" % lan_url(port))
+                print(lan_status(state))
                 print("用完请执行：%s lan off" % CLI)
             _print_library_hint()
             return 0
@@ -341,7 +342,7 @@ def status():
         if mode != "unknown":
             print("目录页地址：%s" % (state.get("url") or local_url(port)))
         if mode == "lan":
-            print("手机访问地址：%s" % (lan_url(port)))
+            print(lan_status(state))
         print("素材库目录：%s（%s，%s）" % (root, "自定义" if custom else "默认", "可用" if ok else "不可用：" + err))
         return 0
     print("服务状态：未运行。")
@@ -627,8 +628,7 @@ def main():
             if not post_action("lan_" + args.switch):
                 print("切换失败，请检查服务状态与日志。")
                 return 1
-            print("局域网模式已开启，手机一次性访问地址 %s" % lan_url()
-                  if args.switch == "on" else "局域网模式已关闭，仅本机可访问。")
+            print(lan_status(read_state()) if args.switch == "on" else "局域网模式已关闭，仅本机可访问。")
             return 0
         if args.switch == "status":
             print("switch 参数 status 仅用于 autostart；lan 请用 on / off。")

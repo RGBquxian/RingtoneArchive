@@ -6,8 +6,8 @@
   python tools/catalog_tray.py --lan      # 若服务未运行，则以局域网模式启动
   pythonw tools/catalog_tray.py           # 开机自启用：无控制台窗口
 
-右键托盘图标：打开目录页 / 状态 / 开启或关闭局域网模式 / 重启 / 停止 / 查看手机访问二维码 /
-复制手机访问地址 / 开机自启开关 / 退出。左键单击或双击打开目录页。
+右键托盘图标：打开目录页 / 状态 / 开启或关闭局域网模式 / 重启 / 停止 / 查看手机访问二维码（在面板内复制地址） /
+开机自启开关 / 退出。左键单击或双击打开目录页。
 图标颜色：蓝 = 仅本机运行，橙 = 局域网模式，灰 = 服务未运行。
 托盘脚本只负责界面与转发动作，服务的启停/切换复用 catalog_service.py 与页面同一套 HTTP 接口。
 第 27 项起「打开目录页」优先在进程内的 WebView2 应用窗口（tools/app_window.py）里打开：
@@ -95,11 +95,6 @@ user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
 user32.CreateIconIndirect.restype = wintypes.HICON
 user32.CreateIconIndirect.argtypes = [ctypes.c_void_p]
 user32.DestroyIcon.argtypes = [wintypes.HICON]
-user32.OpenClipboard.argtypes = [wintypes.HWND]
-user32.EmptyClipboard.argtypes = []
-user32.SetClipboardData.restype = ctypes.c_void_p
-user32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
-user32.CloseClipboard.argtypes = []
 user32.FindWindowW.restype = wintypes.HWND
 user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
 user32.SendMessageW.restype = LRESULT
@@ -109,12 +104,6 @@ kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
 kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 kernel32.CreateMutexW.restype = HANDLE_P
 kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
-kernel32.GlobalAlloc.restype = HANDLE_P
-kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-kernel32.GlobalLock.restype = ctypes.c_void_p
-kernel32.GlobalLock.argtypes = [HANDLE_P]
-kernel32.GlobalUnlock.argtypes = [HANDLE_P]
-kernel32.GlobalFree.argtypes = [HANDLE_P]
 gdi32.CreateDIBSection.restype = HANDLE_P
 gdi32.CreateDIBSection.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT,
                                    ctypes.POINTER(ctypes.c_void_p), HANDLE_P, wintypes.DWORD]
@@ -134,8 +123,8 @@ WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_CONTEXTMENU = 0x0202, 0x0203, 0
 TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x0002, 0x0100, 0x0080
 MF_STRING, MF_GRAYED, MF_CHECKED, MF_SEPARATOR = 0x0000, 0x0001, 0x0008, 0x0800
 
-ID_OPEN, ID_OPEN_LAN, ID_LAN, ID_RESTART, ID_STOP = 1, 2, 3, 4, 5
-ID_QR, ID_COPY, ID_AUTOSTART, ID_EXIT = 6, 7, 8, 9
+ID_OPEN, ID_LAN, ID_RESTART, ID_STOP = 1, 3, 4, 5
+ID_QR, ID_AUTOSTART, ID_EXIT = 6, 8, 9
 # 第 22 项（素材库路径可配置）：托盘菜单里的素材库入口
 ID_LIBRARY, ID_LIBRARY_RESET = 10, 11
 # 第 23 项（一键诊断 / 反馈报告）：托盘菜单「导出诊断报告…」
@@ -272,26 +261,6 @@ def make_hicon(color):
     return hicon
 
 
-def clipboard_set(text):
-    if not user32.OpenClipboard(None):
-        return False
-    try:
-        user32.EmptyClipboard()
-        data = (text + "\0").encode("utf-16-le")
-        handle = kernel32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
-        if not handle:
-            return False
-        ptr = kernel32.GlobalLock(handle)
-        ctypes.memmove(ptr, data, len(data))
-        kernel32.GlobalUnlock(handle)
-        if not user32.SetClipboardData(13, handle):  # CF_UNICODETEXT
-            kernel32.GlobalFree(handle)
-            return False
-        return True
-    finally:
-        user32.CloseClipboard()
-
-
 def open_url(url):
     """打开目录页：第 26 项起优先用 exe_entry 的 --app 独立窗口（与双击默认动作一致），找不到 Chromium 回退系统默认浏览器。
     环境变量 RINGTONE_NO_BROWSER=1 时不打开任何程序只打印地址（无人值守/自测用）；RINGTONE_APP_WINDOW=0 时禁用 --app 窗口。"""
@@ -362,8 +331,7 @@ class Tray(object):
         if not snap["owned"]:
             return "系统铃声档案馆 · 端口 %d 被其他程序占用" % snap.get("port", svc.PORT)
         if snap["mode"] == "lan":
-            url = svc.lan_url(snap.get("port"))
-            return "系统铃声档案馆 · 局域网模式 · %s" % url
+            return "系统铃声档案馆 · " + svc.lan_status(snap["state"])
         return "系统铃声档案馆 · 仅本机运行（端口 %d）" % snap.get("port", svc.PORT)
 
     def icon_key(self, snap):
@@ -564,14 +532,12 @@ class Tray(object):
         snap = self.snapshot()
         if cmd == ID_OPEN:
             self.open_page()
-        elif cmd == ID_OPEN_LAN:
-            self.open_app(svc.lan_url(snap.get("port")))
         elif cmd == ID_LAN:
             if not snap["owned"]:
                 if svc.start(lan=True):
                     self.refresh("局域网切换失败，请检查服务日志")
                     return
-                self.refresh("局域网模式已开启：手机同 Wi-Fi 扫码或访问 " + (svc.lan_url()))
+                self.refresh("局域网模式已开启")
             elif snap["mode"] == "lan":
                 if post_service("lan_off"):
                     self.refresh("已关闭局域网模式（回到仅本机）")
@@ -579,8 +545,7 @@ class Tray(object):
                     self.refresh("切换失败，请查看服务日志")
             else:
                 if post_service("lan_on"):
-                    st = svc.read_state()
-                    self.refresh("局域网模式已开启：" + (svc.lan_url(st.get("port"))))
+                    self.refresh("局域网模式已开启")
                 else:
                     self.refresh("切换失败，请查看服务日志")
         elif cmd == ID_RESTART:
@@ -591,12 +556,6 @@ class Tray(object):
             self.refresh("停止失败，请查看服务日志" if rc else "本地服务已停止（托盘仍在，可随时再启动）")
         elif cmd == ID_QR:
             self.open_qr()
-        elif cmd == ID_COPY:
-            url = svc.lan_url(snap.get("port"))
-            if clipboard_set(url):
-                self.refresh("已复制手机访问地址：" + url)
-            else:
-                self.refresh("复制失败，请在页面状态面板里手动复制")
         elif cmd == ID_AUTOSTART:
             _, on = svc.autostart_status_text()
             svc.autostart("off" if on else "on")
@@ -646,8 +605,6 @@ class Tray(object):
         user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status)
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, ID_OPEN, "打开目录页" + ("" if running else "（离线浏览）"))
-        if mode == "lan":
-            user32.AppendMenuW(menu, MF_STRING, ID_OPEN_LAN, "打开手机访问地址（本机浏览器）")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         if mode == "lan":
             user32.AppendMenuW(menu, MF_STRING, ID_LAN, "关闭局域网模式")
@@ -656,8 +613,7 @@ class Tray(object):
         user32.AppendMenuW(menu, (MF_STRING if owned else MF_STRING | MF_GRAYED), ID_RESTART, "重启服务")
         user32.AppendMenuW(menu, (MF_STRING if owned else MF_STRING | MF_GRAYED), ID_STOP, "停止服务")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
-        user32.AppendMenuW(menu, MF_STRING, ID_QR, "显示手机访问二维码")
-        user32.AppendMenuW(menu, (MF_STRING if mode == "lan" else MF_STRING | MF_GRAYED), ID_COPY, "复制手机访问地址")
+        user32.AppendMenuW(menu, MF_STRING, ID_QR, "显示手机访问二维码 / 复制地址…")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         lib_root, lib_custom, lib_ok, lib_err = self.library_status()
         if lib_ok:

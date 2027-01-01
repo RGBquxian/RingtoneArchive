@@ -44,8 +44,10 @@ import urllib.request
 
 if __package__:
     from . import catalog_paths as paths
+    from .build_name_index import PKG_RE, SUB_RE
 else:
     import catalog_paths as paths
+    from build_name_index import PKG_RE, SUB_RE
 
 HERE = paths.SITE_ROOT
 DEFAULT_EXE = os.path.join(HERE, "dist", "RingtoneArchive", "RingtoneArchive.exe")
@@ -154,17 +156,48 @@ def validate_catalog_data(raw):
     return data, version
 
 
+def _check_index_owners(catalog, owners):
+    """按 schema 2 的目录引用检查整包、子包和父包，不依赖完整库的固定条数。"""
+    packages = catalog.get("packages")
+    subs = catalog.get("subpackages", [])
+    if not isinstance(packages, list) or not packages or not isinstance(subs, list):
+        raise ValueError("目录 packages 或 subpackages 无效")
+    package_ids = set()
+    for item in packages:
+        pid = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(pid, str) or not PKG_RE.fullmatch(pid) or pid in package_ids:
+            raise ValueError(f"目录整包 ID 无效或重复：{pid!r}")
+        package_ids.add(pid)
+    parents = {}
+    for item in subs:
+        sid = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(sid, str) or not SUB_RE.fullmatch(sid) or sid in parents:
+            raise ValueError(f"目录子包 ID 无效或重复：{sid!r}")
+        pid = item.get("pkg")
+        if not isinstance(pid, str) or pid not in package_ids or not sid.startswith(pid + "-"):
+            raise ValueError(f"目录子包 {sid} 的父包无效：{pid!r}")
+        parents[sid] = pid
+    indexed = set(owners)
+    for pos, owner in enumerate(owners):
+        if owner in package_ids:
+            continue
+        if owner not in parents:
+            raise ValueError(f"owners[{pos}] 未在目录登记：{owner}")
+        if parents[owner] not in indexed:
+            raise ValueError(f"owners[{pos}] 子包 {owner} 缺少父包 {parents[owner]}")
+
+
 def validate_name_index(catalog, raw, expected_hits=None):
     """按目录元数据校验文件名索引；站点未声明时返回 None（旧库/小库兼容）。
 
     已声明时校验结构、归属下标、摘要、字节数、来源行数（file_index.count）与已知命中。
     raw 为 None 表示服务端未返回索引文件（已声明却缺失即失败）。
     """
-    declared = catalog.get("name_index")
-    if declared is None:
+    if "name_index" not in catalog:
         if raw is not None:
             raise ValueError("站点未声明文件名索引却返回了 name_index.js")
         return None
+    declared = catalog["name_index"]
     if not isinstance(declared, dict):
         raise ValueError("name_index 元数据无效")
     if raw is None:
@@ -175,14 +208,15 @@ def validate_name_index(catalog, raw, expected_hits=None):
     schema = data.get("schema")
     owners = data.get("owners")
     entries = data.get("entries")
-    if not isinstance(schema, int) or isinstance(schema, bool) or schema < 1:
-        raise ValueError("schema 无效")
-    if declared.get("schema") != schema:
-        raise ValueError("schema 与目录元数据不一致")
+    if type(schema) is not int or schema != 2:
+        raise ValueError("文件名索引必须使用整数 schema=2")
+    if type(declared.get("schema")) is not int or declared["schema"] != schema:
+        raise ValueError("目录元数据必须声明整数 schema=2")
     if not isinstance(owners, list) or not owners or not all(isinstance(x, str) and x for x in owners):
         raise ValueError("owners 无效")
     if len(set(owners)) != len(owners):
         raise ValueError("owners 存在重复")
+    _check_index_owners(catalog, owners)
     if not isinstance(entries, list):
         raise ValueError("entries 无效")
     count = len(entries)
@@ -535,8 +569,7 @@ def main(argv=None):
         if catalog_data is None:
             index_problem = "目录数据不可用，无法判定文件名索引"
         else:
-            declared = catalog_data.get("name_index")
-            if declared is None:
+            if "name_index" not in catalog_data:
                 code, raw = http_get(base + "/index/name_index.js")
                 try:
                     validate_name_index(catalog_data, raw if code == 200 else None)

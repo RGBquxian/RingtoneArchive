@@ -168,23 +168,34 @@ def _compare_site(source, site, expected, actual, projection=None):
         raise UnsafeRelease("embed_index.json 与所选索引不一致，请重新构建")
 
 
+def require_app_payload(sizes):
+    """目录版和独立 ZIP 共用最低启动要求；两份相同的残缺清单也不能通过。"""
+    if EXE not in sizes:
+        raise UnsafeRelease("缺少 " + EXE)
+    prefix = "_internal/index/"
+    site = {n[len(prefix):] for n in sizes if n.startswith(prefix)}
+    _require_site(site)
+    required = {EXE} | {prefix + n for n in site if n in REQUIRED_SITE or n.startswith("files/")}
+    empty = sorted(n for n in required if not sizes[n])
+    if empty:
+        raise UnsafeRelease("关键程序文件为空：" + ", ".join(empty[:5]))
+    return site
+
+
 def app_files(directory, source=None, *, projection=None):
     """核验目录版清单。有源索引时，拒绝混用旧分片、旧封面或不同版本的站点。"""
     expected = check_source(source) if source is not None else None
-    names = set()
+    sizes = {}
     for rel, p in _walk(directory):
         _app_file(rel)
         if rel == RUNTIME_ZIP:
             _check_runtime_zip(p)
-        names.add(rel)
-    if EXE not in names:
-        raise UnsafeRelease("缺少 " + EXE)
-    site_names = {n[len("_internal/index/"):] for n in names if n.startswith("_internal/index/")}
-    _require_site(site_names)
+        sizes[rel] = p.stat().st_size
+    site_names = require_app_payload(sizes)
     if expected is not None:
         _compare_site(Path(source), Path(directory) / "_internal/index", expected,
                       site_names - {"embed_index.json"}, projection)
-    return sorted(names)
+    return sorted(sizes)
 
 
 def _verify_sums(z, prefix, members):

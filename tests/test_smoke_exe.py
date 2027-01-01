@@ -69,17 +69,18 @@ class FakeWinReg(types.ModuleType):
             raise FileNotFoundError(name) from exc
 
 
-def make_index(owners, entries):
-    payload = json.dumps({"schema": 2, "owners": owners, "entries": entries},
+def make_index(owners, entries, schema=2):
+    payload = json.dumps({"schema": schema, "owners": owners, "entries": entries},
                          ensure_ascii=False, separators=(",", ":"))
     raw = ("window.CATALOG_NAME_INDEX = " + payload + ";").encode("utf-8")
-    meta = {"schema": 2, "owners": len(owners), "rows": len(entries), "bytes": len(raw),
+    meta = {"schema": schema, "owners": len(owners), "rows": len(entries), "bytes": len(raw),
             "integrity": base64.b64encode(hashlib.sha256(raw).digest()).decode("ascii")}
     return raw, meta
 
 
 def make_catalog(rows, name_index=None, version="a" * 24):
-    data = {"cache_version": version, "packages": [{"id": "p0026"}], "file_index": {"count": rows}}
+    data = {"cache_version": version, "packages": [{"id": "p0026"}],
+            "subpackages": [{"id": "p0026-s01", "pkg": "p0026"}], "file_index": {"count": rows}}
     if name_index is not None:
         data["name_index"] = name_index
     raw = ("window.CATALOG = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";").encode("utf-8")
@@ -178,6 +179,35 @@ class LocalSmokeTests(unittest.TestCase):
         self.assertEqual(result["schema"], 2)
         with self.assertRaises(ValueError):
             smoke.validate_name_index(catalog, raw, expected_hits={"alarm": 2})
+
+    def test_declared_schema_must_be_integer_two_even_with_consistent_digest(self):
+        for schema in (1, 3, 2.0, "2", True):
+            with self.subTest(schema=schema), self.assertRaisesRegex(ValueError, "schema"):
+                raw, meta = make_index(["p0026"], [[0, "x"]], schema)
+                smoke.validate_name_index(make_catalog(1, meta)[1], raw)
+        raw, meta = make_index(["p0026"], [[0, "x"]])
+        with self.assertRaisesRegex(ValueError, "schema"):
+            smoke.validate_name_index(make_catalog(1, dict(meta, schema=2.0))[1], raw)
+        with self.assertRaisesRegex(ValueError, "元数据"):
+            smoke.validate_name_index({"name_index": None}, None)
+
+    def test_all_owners_must_exist_even_when_not_referenced_by_a_row(self):
+        for unknown in ("p9876", "p0026-s98"):
+            raw, meta = make_index(["p0026", unknown], [[0, "x"]])
+            with self.subTest(owner=unknown), self.assertRaisesRegex(ValueError, "owners"):
+                smoke.validate_name_index(make_catalog(1, meta)[1], raw)
+
+    def test_subpackage_must_belong_to_a_registered_and_indexed_parent(self):
+        raw, meta = make_index(["p0026", "p0026-s01"], [[1, "x"]])
+        for parent in (None, "p9876", "p0001"):
+            catalog = make_catalog(1, meta)[1]
+            catalog["packages"].append({"id": "p0001"})
+            catalog["subpackages"][0]["pkg"] = parent
+            with self.subTest(parent=parent), self.assertRaisesRegex(ValueError, "父包"):
+                smoke.validate_name_index(catalog, raw)
+        raw, meta = make_index(["p0026-s01"], [[0, "x"]])
+        with self.assertRaisesRegex(ValueError, "父包"):
+            smoke.validate_name_index(make_catalog(1, meta)[1], raw)
 
     def test_undeclared_index_is_skipped_for_old_library(self):
         raw, meta = make_index(["p0026"], [[0, "Alarm.ogg"]])

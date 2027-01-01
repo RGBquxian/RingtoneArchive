@@ -67,6 +67,37 @@ class ListenerTests(unittest.TestCase):
             with server.bind_local(port) as httpd:
                 self.assertGreater(httpd.server_address[1], port)
 
+    def test_private_assets_require_a_live_pairing_and_never_revalidate_cached_bytes(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            site = Path(tmp)
+            audio = make_site(site, False)
+            (site / "index/catalog_data.js").write_text(
+                'window.CATALOG = {"cache_version":"current","meta":{}};', encoding="utf-8")
+            (site / "index/name_index.js").write_bytes(b"window.CATALOG_NAME_INDEX = {};")
+            paths = ("/index/files/p0026.js", "/index/files/p0026.js?v=current",
+                     "/index/name_index.js?v=current")
+            with start_site(site, audio, "--host", "0.0.0.0", adapter=LAN) as client:
+                _, cookie = paired(client)
+                self.assertEqual(client.request("/index/name_index.js?v=old", cookie, host=LAN)[0], 409)
+                for path in paths:
+                    with self.subTest(path=path):
+                        code, headers, body = client.request(path)
+                        self.assertEqual(code, 200)
+                        self.assertNotIn("no-store", headers.get("Cache-Control", ""))
+                        conditional = {**cookie, "If-Modified-Since": headers["Last-Modified"]}
+                        for method in ("GET", "HEAD"):
+                            code, headers, data = client.request(path, conditional, method=method, host=LAN)
+                            self.assertEqual(code, 200)
+                            self.assertEqual(headers["Cache-Control"], "private, no-store")
+                            self.assertEqual(data, body if method == "GET" else b"")
+                for operation in ("lan_off", "lan_on"):
+                    self.assertEqual(action(client, operation)[0], 200)
+                for path in paths:
+                    self.assertEqual(client.request(path, cookie, host=LAN)[0], 403)
+                _, renewed = paired(client)
+                for path in paths:
+                    self.assertEqual(client.request(path, renewed, host=LAN)[0], 200)
+
     def test_paired_lan_is_read_only_even_with_local_admin_token(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             site = Path(tmp)

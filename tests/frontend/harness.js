@@ -12,6 +12,7 @@ const script = new vm.Script(source, {filename});
 
 function fixture() {
   return {
+    stats: {packages: 5},
     labels: {kind: {ringtone: '来电铃声', alarm: '闹钟音'}, src: {}, conf: {}},
     packages: [
       {id: 'a', name: 'P8', brand: '华为', y: 2015, kinds: {ringtone: 1}},
@@ -34,7 +35,13 @@ function load(hash = '', options = {}) {
   function element(id) {
     if (!elements.has(id)) {
       elements.set(id, {
-        value: '', classList: {contains: () => false},
+        value: '', classList: {contains: () => false, remove() {}, add() {}, toggle() {}},
+        appendChild() {},
+        querySelector(selector) {
+          return ['input', '.drawer-head h3', '.drawer-body'].includes(selector) ? element(selector) : null;
+        },
+        getAttribute(name) { return this[name] ?? null; },
+        removeAttribute(name) { delete this[name]; },
         setAttribute(name, value) { this[name] = String(value); },
         addEventListener(type, listener) { this[type] = listener; },
         click() {}
@@ -49,15 +56,16 @@ function load(hash = '', options = {}) {
     removeItem: key => data.delete(key)
   };
   const setTimeout = () => 1;
-  const window = {CATALOG: fixture(), confirm: () => true, setTimeout, addEventListener() {}};
+  const window = {CATALOG: fixture(), fetch: options.fetch, confirm: () => true, setTimeout, scrollTo() {}, addEventListener() {}};
   const moduleObj = {exports: {}};
   script.runInNewContext({
     module: moduleObj,
     window, localStorage, location, fetch: options.fetch, URLSearchParams, Blob, setTimeout, clearTimeout() {},
-    navigator: options.navigator || {}, document: {getElementById: element,
-      querySelector: selector => selector === '#audio-player' ? options.audio : null,
+    navigator: options.navigator || {}, document: {getElementById: element, querySelectorAll: selector => selector === '.archive-nav, .mobile-bottom-nav' && options.nav ? [options.nav] : [],
+      querySelector: selector => selector === '#audio-player' ? options.audio :
+        selector === '.mobile-bottom-nav' ? options.nav : null,
       createElement: tag => tag === 'script' ? {remove() {}} : element(tag),
-      head: {appendChild: script => (options.onScript ? options.onScript(script, window) : undefined)}, body: {appendChild() {}, removeChild() {}}},
+      head: {appendChild: script => (options.onScript ? options.onScript(script, window) : undefined)}, body: {style: {}, appendChild() {}, removeChild() {}}},
     URL: {
       createObjectURL(blob) { downloads.push(blob); return 'blob:unit-test'; },
       revokeObjectURL() {}

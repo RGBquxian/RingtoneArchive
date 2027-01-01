@@ -1,6 +1,7 @@
 """管理接口的本机授权与局域网只读会话。全部请求发往隔离的测试服务。"""
 import json
 import os
+import socket
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,6 +12,31 @@ from unittest.mock import patch
 from fixtures.service import ROOT, running_service
 from tools import catalog_access
 from tools.catalog_access import Access
+
+
+class LanAddressTests(unittest.TestCase):
+    def test_virtual_addresses_never_win(self):
+        for ip in ("198.18.0.0", "198.19.255.255", "169.254.0.1", "169.254.255.254"):
+            with self.subTest(ip=ip), self.assertRaisesRegex(OSError, "手动指定"):
+                catalog_access.select_lan_ip([ip])
+
+    def test_mixed_addresses_prefer_lan_and_preserve_route_order(self):
+        choose = catalog_access.select_lan_ip
+        self.assertEqual(choose(["198.19.1.2", "169.254.2.3", "8.8.8.8", "192.168.1.2"]), "192.168.1.2")
+        self.assertEqual(choose(["172.31.1.3", "10.0.0.2"]), "172.31.1.3")
+        self.assertEqual(choose(["127.0.0.1", "8.8.8.8"]), "8.8.8.8")
+        with patch.object(socket, "socket") as udp, patch.object(socket, "getaddrinfo", return_value=[
+                (2, 2, 17, "", ("169.254.3.4", 0)), (2, 2, 17, "", ("10.1.1.5", 0))]):
+            udp.return_value.__enter__.return_value.getsockname.return_value = ("198.18.1.2", 1)
+            self.assertEqual(catalog_access.lan_ip(), "10.1.1.5")
+
+    def test_no_unicast_does_not_fall_back_to_loopback_or_wildcard(self):
+        for values in ([], ["bad", "::1", "0.0.0.0", "127.0.0.1", "224.0.0.1", "255.255.255.255"]):
+            with self.subTest(values=values), self.assertRaisesRegex(OSError, "--host"):
+                catalog_access.select_lan_ip(values)
+        with patch.object(socket, "socket", side_effect=OSError), patch.object(
+                socket, "getaddrinfo", side_effect=OSError), self.assertRaisesRegex(OSError, "--host"):
+            catalog_access.lan_ip()
 
 
 class AccessTests(unittest.TestCase):

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+from stat import S_ISREG
 import sys
 import tempfile
 
@@ -20,24 +21,57 @@ def _artifact_state(stat):
             stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 
+def _regular_stat(path):
+    # lstat 不跟随末端链接，也不会把 Windows 的 8.3 短路径当作链接。
+    try:
+        info = path.lstat()
+    except FileNotFoundError as exc:
+        raise ValueError(f"文件缺失：{path.name}") from exc
+    if not S_ISREG(info.st_mode) or info.st_nlink > 1:
+        raise ValueError(f"不是独立的常规文件或存在链接：{path.name}")
+    if not info.st_size:
+        raise ValueError(f"文件为空：{path.name}")
+    return info
+
+
+def read_regular(path):
+    """读取发布文本的原始字节，不折叠换行或裁掉末尾空白。"""
+    before = _regular_stat(path)
+    with path.open("rb") as stream:
+        if not os.path.samestat(before, os.fstat(stream.fileno())):
+            raise ValueError(f"读取前文件已替换：{path.name}")
+        raw = stream.read()
+    if len(raw) != before.st_size or _artifact_state(before) != _artifact_state(_regular_stat(path)):
+        raise ValueError(f"读取期间文件已变化：{path.name}")
+    return raw
+
+
+def checksum_bytes(item):
+    return f"{item['sha256']}  {item['name']}\r\n".encode("utf-8")
+
+
+def manifest_bytes(manifest):
+    # 固定字段及顺序，不能按待验 JSON 自身的键顺序重新序列化后放行。
+    files = [{key: item[key] for key in ("name", "bytes", "sha256")} for item in manifest["files"]]
+    data = {"version": manifest["version"], "files": files}
+    return (json.dumps(data, indent=2) + "\n").encode("utf-8")
+
+
 def describe(path):
     checksum = path.with_name(path.name + ".sha256")
-    for file in (path, checksum):
-        if not file.is_file() or file.resolve() != file.absolute():
-            raise ValueError(f"缺失或链接文件：{file.name}")
-    stat = path.stat()
+    stat = _regular_stat(path)
     digest = hashlib.sha256()
     with path.open("rb") as f:
         if not os.path.samestat(stat, os.fstat(f.fileno())):
             raise ValueError(f"读取前成品已替换：{path.name}")
         for block in iter(lambda: f.read(1024 * 1024), b""):
             digest.update(block)
-    expected = checksum.read_text(encoding="utf8").strip()
-    if _artifact_state(stat) != _artifact_state(path.stat()):
+    entry = dict(name=path.name, bytes=stat.st_size, sha256=digest.hexdigest())
+    if read_regular(checksum) != checksum_bytes(entry):
+        raise ValueError(f"校验文件与成品不一致：{checksum.name}")
+    if _artifact_state(stat) != _artifact_state(_regular_stat(path)):
         raise ValueError(f"校验期间成品已变化：{path.name}")
-    if not stat.st_size or expected != f"{digest.hexdigest()}  {path.name}":
-        raise ValueError(f"成品为空或校验文件不匹配：{path.name}")
-    return dict(name=path.name, bytes=stat.st_size, sha256=digest.hexdigest())
+    return entry
 
 
 def collect(directory):
@@ -63,10 +97,10 @@ def render(manifest):
 
 
 def write(directory, manifest):
-    for name, text in (("release-notes.md", render(manifest)),
-                       ("release-manifest.json", json.dumps(manifest, indent=2) + "\n")):
+    for name, content in (("release-notes.md", render(manifest).encode("utf-8")),
+                          ("release-manifest.json", manifest_bytes(manifest))):
         with tempfile.NamedTemporaryFile(dir=directory, delete=False) as f:
-            f.write(text.encode("utf8"))
+            f.write(content)
         try:
             os.replace(f.name, directory / name)
         finally:
@@ -82,9 +116,10 @@ def main(argv=None):
     try:
         data = collect(directory)
         if args.check:
-            saved = json.loads((directory / "release-manifest.json").read_text(encoding="utf8"))
-            if data != saved or (directory / "release-notes.md").read_text(encoding="utf8") != render(data):
-                raise ValueError("候选清单或发布说明与成品不一致")
+            if read_regular(directory / "release-manifest.json") != manifest_bytes(data):
+                raise ValueError("release-manifest.json 与成品不一致")
+            if read_regular(directory / "release-notes.md") != render(data).encode("utf-8"):
+                raise ValueError("release-notes.md 与成品不一致")
         else:
             write(directory, data)
     except (ValueError, OSError) as exc:

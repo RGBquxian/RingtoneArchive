@@ -161,20 +161,7 @@ STATE_FILE = os.path.join(DATA_DIR, "catalog_service.json")
 
 
 def lan_ip():
-    try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.settimeout(0.2)
-        sock.connect(("10.255.255.255", 1))
-        ip = sock.getsockname()[0]
-        sock.close()
-        if ip and not ip.startswith("127."):
-            return ip
-    except OSError:
-        pass
-    try:
-        return socket.gethostbyname(socket.gethostname())
-    except OSError:
-        return "127.0.0.1"
+    return access.lan_ip()
 
 
 def clear_state_if_self():
@@ -335,10 +322,13 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.local and path == "/index/catalog_data.js":
             # 兼容本批前生成的目录。旧版会把绝对素材路径写入 meta。
             return self.public_catalog()
-        optional = path[len("/index/"):] if path.startswith("/index/") else ""
-        if (not self.local and optional in _paths.OPTIONAL_SITE_FILES
-                and _paths.OPTIONAL_METADATA.get(optional) == "name_index"):
-            if not self.public_index_matches():
+        relative = path[len("/index/"):]
+        self.private_asset = not self.local and (
+            relative.startswith("files/") or relative in _paths.OPTIONAL_SITE_FILES)
+        if self.private_asset:
+            # 不用 304 复活旧版已缓存的数据。配对失效后须重新经过访问检查。
+            del self.headers["If-Modified-Since"]
+            if _paths.OPTIONAL_METADATA.get(relative) == "name_index" and not self.public_index_matches():
                 return None
         return super().send_head()
 
@@ -399,6 +389,8 @@ class Handler(SimpleHTTPRequestHandler):
         return self.asset
 
     def end_headers(self):
+        if getattr(self, "private_asset", False):
+            self.send_header("Cache-Control", "private, no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("X-Frame-Options", "DENY")
@@ -409,6 +401,7 @@ class Handler(SimpleHTTPRequestHandler):
         return False
 
     def check_access(self, *, write=False):
+        self.private_asset = False
         if not self.path.startswith("/"):
             return self.denied()
         scope = access.same_site(self.headers, BIND_PORT, ACCESS.address, write=write)
